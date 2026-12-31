@@ -1,9 +1,19 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     add_ons();
+    delay_load_directml();
     // The icon Explorer and shortcuts show for the .exe.
     #[cfg(windows)]
     winresource::WindowsResource::new().set_icon("assets/icon.ico").compile().expect("embed icon");
+}
+
+/// ONNX Runtime is linked with its DirectML provider, which the app never turns on. Delay-loading keeps Windows
+/// from asking for DirectML.dll at start-up, so it does not have to be shipped.
+fn delay_load_directml() {
+    let var = |name| std::env::var(name).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") != "windows" || var("CARGO_CFG_TARGET_ENV") != "msvc" { return; }
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:DirectML.dll");
+    println!("cargo:rustc-link-lib=delayimp");
 }
 
 /// Every folder of src/addons that has a mod.rs is an add-on that is installed. Each one turns on a

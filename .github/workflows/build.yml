@@ -29,6 +29,7 @@ jobs:
           path: |
             target/release/donmai-library.exe
             target/release/*.dll
+            !target/release/DirectML.dll
           if-no-files-found: error
 
   # The release build. Runs on pull requests too, so a break without add-ons shows before merging
@@ -67,7 +68,10 @@ jobs:
           if ($outputs | Select-String 'cargo:rustc-cfg=addon_') { throw "An add-on was built into the release" }
 
       - name: Zip
-        run: Compress-Archive -Path target/release/donmai-library.exe, target/release/*.dll -DestinationPath "donmai-library-v${{ steps.version.outputs.version }}-windows-x64.zip"
+        run: |
+          $files = @("target/release/donmai-library.exe")
+          $files += @(Get-ChildItem target/release/*.dll | Where-Object Name -ne "DirectML.dll" | ForEach-Object FullName)
+          Compress-Archive -Path $files -DestinationPath "donmai-library-v${{ steps.version.outputs.version }}-windows-x64.zip"
 
       - uses: actions/upload-artifact@v7
         with:
