@@ -64,7 +64,8 @@ impl Addon for NhentaiAddon {
         if chrome::tab_capsule(ui, logo(), shade, chosen, &tabs, "nhentai", (7.0, 6.0)).is_some() { app.open_nhentai(ctx); }
     }
 
-    fn settings_cards(&self, app: &mut App, ctx: &egui::Context, ui: &mut Ui) { app.nhentai_cards(ctx, ui) }
+    fn settings_cards(&self, app: &mut App, _ctx: &egui::Context, ui: &mut Ui) { app.nhentai_cards(ui) }
+    fn tagger_colour(&self) -> Option<Color32> { Some(Color32::from_gray(150)) }
 
     fn tab_now(&self, app: &App) -> Option<(u8, String)> {
         app.nhentai.on.then(|| (0, app.nhentai.searched().to_string()))

@@ -867,6 +867,10 @@ impl App {
     }
 
     pub fn nhentai_page(&mut self, ctx: &egui::Context) {
+        if api::site().is_empty() {
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); }
+            return;
+        }
         self.poll_nhentai();
         egui::CentralPanel::default().show(ctx, |ui| {
             let (mut rating, mut open, mut wanted, mut copy) = (self.max_rating, None, None, None);

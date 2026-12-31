@@ -21,24 +21,24 @@ impl Account {
         Account { service: service.into(), id: id.into(), public: text("public_id"), name: text("name") }
     }
 
-    /// The addresses Danbooru may list for this account.
+    /// Patterns of the addresses Danbooru may list for this account.
     fn urls(&self) -> Vec<String> {
         let (id, public) = (self.id.as_str(), self.public.as_str());
         let mut urls = match self.service.as_str() {
-            "patreon" => vec![format!("https://www.patreon.com/user?u={id}")],
+            "patreon" => vec![format!("*patreon*/user?u={id}")],
             // A Fanbox creator's ID is their Pixiv user ID.
-            "fanbox" => vec![format!("https://www.pixiv.net/users/{id}"), format!("https://www.pixiv.net/fanbox/creator/{id}")],
-            "fantia" => vec![format!("https://fantia.jp/fanclubs/{id}")],
-            "boosty" => vec![format!("https://boosty.to/{id}")],
-            "gumroad" => vec![format!("https://{id}.gumroad.com")],
-            "subscribestar" => vec![format!("https://subscribestar.com/{id}")],
+            "fanbox" => vec![format!("*pixiv*/users/{id}"), format!("*pixiv*/fanbox/creator/{id}")],
+            "fantia" => vec![format!("*fantia*/fanclubs/{id}")],
+            "boosty" => vec![format!("*boosty*/{id}")],
+            "gumroad" => vec![format!("*{id}.gumroad*")],
+            "subscribestar" => vec![format!("*subscribestar*/{id}")],
             _ => vec![],
         };
         if api::safe(public) {
             match self.service.as_str() {
-                "patreon" => urls.push(format!("https://www.patreon.com/{public}")),
-                "fanbox" => urls.push(format!("https://{public}.fanbox.cc")),
-                "gumroad" => urls.push(format!("https://{public}.gumroad.com")),
+                "patreon" => urls.push(format!("*patreon*/{public}")),
+                "fanbox" => urls.push(format!("*{public}.fanbox*")),
+                "gumroad" => urls.push(format!("*{public}.gumroad*")),
                 _ => {}
             }
         }
@@ -48,12 +48,25 @@ impl Account {
 
 /// The part of an address that shows which site an account is on.
 fn host_of(service: &str) -> &'static str {
-    match service { "patreon" => "patreon.com", "fanbox" => "fanbox", "fantia" => "fantia.jp", "boosty" => "boosty.to", "gumroad" => "gumroad.com", "subscribestar" => "subscribestar", _ => "" }
+    match service { "patreon" => "patreon", "fanbox" => "fanbox", "fantia" => "fantia", "boosty" => "boosty", "gumroad" => "gumroad", "subscribestar" => "subscribestar", _ => "" }
 }
 
 fn artists(key: &str, value: &str) -> Result<Vec<Value>, String> {
     let found = browser::api("artists.json", &[(key, value), ("search[is_deleted]", "false"), ("only", "name,other_names,urls"), ("limit", "5")])?;
     found.as_array().cloned().ok_or_else(|| "Unexpected answer from the artist list".into())
+}
+
+/// Whether an address fits one of `Account::urls`' patterns, where "*" stands for any text.
+fn matches(pattern: &str, address: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = address.strip_prefix(parts.next().unwrap_or("")) else { return false };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(end) = parts.pop() else { return rest.is_empty() };
+    for part in parts {
+        let Some(at) = rest.find(part) else { return false };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(end)
 }
 
 /// Whether a Danbooru artist lists an account on one of these sites that is none of ours: someone else of the same name.
@@ -62,7 +75,7 @@ fn someone_else(artist: &Value, accounts: &[Account]) -> bool {
     let listed: Vec<String> = artist["urls"].as_array().into_iter().flatten()
         .filter_map(|u| u["url"].as_str()).map(|u| u.trim_end_matches('/').to_lowercase()).collect();
     accounts.iter().map(|a| host_of(&a.service)).filter(|h| !h.is_empty())
-        .any(|host| listed.iter().any(|u| u.contains(host)) && !listed.iter().any(|u| ours.contains(u)))
+        .any(|host| listed.iter().any(|u| u.contains(host)) && !listed.iter().any(|u| ours.iter().any(|p| matches(p, u))))
 }
 
 /// The artist tag to use, and where it came from: "danbooru", "danbooru_name" or "pawchive".
@@ -105,14 +118,9 @@ fn artist(service: &str, creator: &str) -> Result<Option<(String, &'static str)>
     Ok(Some((if taken { format!("{name}_({service})") } else { name }, "pawchive")))
 }
 
-/// The address of the post where it was first published, else on Pawchive.
+/// The address of the post on Pawchive.
 pub fn source(service: &str, creator: &str, post: &str) -> String {
-    match service {
-        "patreon" => format!("https://www.patreon.com/posts/{post}"),
-        "fanbox" => format!("https://www.pixiv.net/fanbox/creator/{creator}/post/{post}"),
-        "fantia" => format!("https://fantia.jp/posts/{post}"),
-        _ => format!("{}/{service}/user/{creator}/post/{post}", api::site()),
-    }
+    format!("{}/{service}/user/{creator}/post/{post}", api::site())
 }
 
 /// A still of a video, for the tag model, and the video's size.

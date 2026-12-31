@@ -89,9 +89,8 @@ pub fn save(pixiv_id: u64, raw: &Value, inbox: &Path, original: (Vec<u8>, String
 
     // The artist, when Danbooru knows the account.
     let user_id = raw["userId"].as_str().map(String::from).or_else(|| raw["userId"].as_u64().map(|n| n.to_string())).unwrap_or_default();
-    let user_url = format!("https://www.pixiv.net/users/{user_id}");
     // The artists list can be switched off on the site, or fail: that counts as not found.
-    let found = danbooru_artist(&user_id, &user_url).ok().flatten();
+    let found = danbooru_artist(&user_id, &format!("*pixiv*/users/{user_id}")).ok().flatten();
     // Not on Danbooru: the Pixiv account's name, written the way Danbooru writes artist names.
     let (artist, artist_from) = match found {
         Some(name) => (Some(name), "danbooru"),
@@ -120,7 +119,7 @@ pub fn save(pixiv_id: u64, raw: &Value, inbox: &Path, original: (Vec<u8>, String
         "rating": rating, "width": width, "height": height, "file_size": bytes.len(),
         // Danbooru has no score, favourites or uploader for it.
         "score": null, "fav_count": null, "uploader_id": null,
-        "source": format!("https://www.pixiv.net/artworks/{pixiv_id}"),
+        "source": format!("https://www.{}/artworks/{pixiv_id}", crate::domains::get(crate::domains::Site::Pixiv)),
         "posted_at": raw["createDate"], "saved_at": settings::stamp().replace(" UTC", "Z").replacen(' ', "T", 1),
         "tags": tags, "artists": artists, "ai_tags": ai, "user": {}, "downloaded_from": "pixiv",
         "origin": { "site": "pixiv", "id": pixiv_id, "on_danbooru": false, "user_id": user_id, "user_name": raw["userName"], "artist_from": artist.as_ref().map(|_| artist_from), "tag_model": tagger::MODEL_NAME },

@@ -160,6 +160,7 @@ Open the **puzzle piece** button in the title bar to switch each add-on on or of
 
 All add-ons:
 
+- need their site's domain typed in Settings; until then each of their tabs shows **Domain not found**;
 - save with Danbooru's details when Danbooru has the picture, and with the local tag model when it does not;
 - exclude works tagged as AI-generated;
 - offer paged results, tile menus, **Copy image**, a page reader, a **Share** link and `S` to save;
@@ -185,6 +186,8 @@ Developers: see [Addon design and interfaces](<docs/Addon design and interfaces.
 
 <img src="docs/images/pixiv-sidebar.png" alt="Pixiv sidebar with Find similar, the artist, translated tags and the source link" width="320">
 
+**Domain:** type it in Settings. None is built in.
+
 **Login:** choose Auto, Firefox or Chrome in Settings. Firefox is read directly. For Chrome, paste the Cookie header and User-Agent. A CSRF token field is there in case Heart cannot get one.
 
 > Pasted logins are stored **unencrypted** in the app's settings file. Do not share it.
@@ -201,7 +204,7 @@ A **Browser** tab for the gallery server on your nhentai, with saving and a page
 - **Sort** by New, Popular, Today, Week or Month.
 - **Filters:** minimum favorites and start page.
 - **Find similar** galleries from a tile or the viewer.
-- **Server address** can be changed in Settings.
+- **Domain:** type it in Settings. None is built in.
 
 > Galleries are unrated, so they show only when the rating limit is **Explicit**.
 
@@ -231,6 +234,6 @@ A **Browser** tab for the gallery server on your nhentai, with saving and a page
 - If a full-size image host is down, a banner says so and offers **Check again**.
 - Some Fanbox files can be fetched directly from Fanbox.
 
-**Settings:** site domain, and cookies from Auto, Firefox or Chrome. Browsing needs no login. A pasted Cookie header is stored **unencrypted**.
+**Settings:** type the site domain (none is built in), an optional Fanbox domain for Fanbox's own files, and cookies from Auto, Firefox or Chrome. Browsing needs no login. A pasted Cookie header is stored **unencrypted**.
 
 > Posts are unrated, so they show only when the rating limit is **Explicit**.

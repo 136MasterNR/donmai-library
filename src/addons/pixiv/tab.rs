@@ -2,6 +2,7 @@
 //! the Firefox login. Save finds the same artwork on Danbooru by its Pixiv ID and saves
 //! it from there, exactly as the Danbooru tab does. An artwork Danbooru does not have is saved only
 //! with the local tag model (see `local`).
+use crate::domains::{self, Site};
 use crate::*;
 use crate::tagger;
 use super::{api, local, reader, update};
@@ -444,7 +445,7 @@ fn save(pixiv_id: u64, raw: &Value, known_missing: bool, inbox: &std::path::Path
     let (account, unread) = api::account(&user_of(raw), cookie.as_deref().unwrap_or(""));
     let from = if own.is_some() { "pixiv" } else { "danbooru" };
     let mut post = post;
-    post["saved_from"] = format!("https://www.pixiv.net/artworks/{pixiv_id}").into();
+    post["saved_from"] = format!("https://www.{}/artworks/{pixiv_id}", domains::get(Site::Pixiv)).into();
     post["pixiv_id"] = pixiv_id.into();
     match browser::download_linked(&post, inbox, progress, from, own, rest, Some(&account)) {
         Ok(w) => Saving::Done(w.or_else(|| unread.map(|e| format!("Saved #{dan}, but {e}"))), dan),
@@ -612,6 +613,7 @@ impl App {
 
     /// Looks for a Pixiv login, off the interface thread.
     fn check_login(&mut self, ctx: &egui::Context) {
+        if domains::get(Site::Pixiv).is_empty() { return; }
         let (tx, rx) = mpsc::channel();
         self.pixiv.login = Login::Checking(rx);
         let ctx = ctx.clone();
@@ -1322,7 +1324,7 @@ impl App {
                         ui.label(RichText::new("Artist").size(12.0).color(MUTED));
                         ui.horizontal_wrapped(|ui| {
                             if chrome::chip(ui, &format!("{}  {name}", icon::USER_CIRCLE), chrome::tint("artist"), false).on_hover_text("All works by this artist").clicked() { search = Some(artist_query(uid)); }
-                            ui.hyperlink_to("Profile", format!("https://www.pixiv.net/users/{uid}"));
+                            ui.hyperlink_to("Profile", format!("https://www.{}/users/{uid}", domains::get(Site::Pixiv)));
                         });
                         ui.add_space(4.0);
                     }
@@ -1335,7 +1337,7 @@ impl App {
                     ui.separator();
                     if let Some(n) = v.raw["bookmarkCount"].as_u64() { ui.label(RichText::new(format!("{n} bookmarks")).color(MUTED)); }
                     ui.label(RichText::new(format!("Posted {}", v.raw["createDate"].as_str().unwrap_or(""))).color(MUTED));
-                    link(ui, &format!("https://www.pixiv.net/artworks/{}", v.id));
+                    link(ui, &format!("https://www.{}/artworks/{}", domains::get(Site::Pixiv), v.id));
                 });
             }
         });
@@ -1385,6 +1387,11 @@ impl App {
     }
 
     pub fn pixiv_page(&mut self, ctx: &egui::Context) {
+        if domains::get(Site::Pixiv).is_empty() {
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); }
+            return;
+        }
+        if matches!(self.pixiv.login, Login::Idle) { self.check_login(ctx); }
         if let Login::Checking(rx) = &self.pixiv.login {
             if let Ok(answer) = rx.try_recv() {
                 self.pixiv.login = match answer { Ok(c) => Login::Ready(c.into()), Err(e) => Login::Missing(e) };
@@ -1491,7 +1498,7 @@ impl App {
                     ui.label(RichText::new(egui_phosphor::regular::USER_CIRCLE).size(22.0).color(chrome::tint("artist")));
                     ui.label(RichText::new(name).size(20.0).strong());
                     ui.label(RichText::new(format!("#{uid}")).color(MUTED));
-                    ui.hyperlink_to("Open on Pixiv", format!("https://www.pixiv.net/users/{uid}"));
+                    ui.hyperlink_to("Open on Pixiv", format!("https://www.{}/users/{uid}", domains::get(Site::Pixiv)));
                 });
                 ui.add_space(4.0);
             }
@@ -1573,7 +1580,7 @@ impl App {
                                 hearted = Some((p.id, p.raw.clone()));
                                 ui.close_menu();
                             }
-                            crate::share::copy_link_entry(ui, &format!("https://www.pixiv.net/artworks/{}", p.id));
+                            crate::share::copy_link_entry(ui, &format!("https://www.{}/artworks/{}", domains::get(Site::Pixiv), p.id));
                             if ui.button(format!("{}  Copy image", egui_phosphor::regular::COPY)).clicked() {
                                 copy = Some(p.id);
                                 ui.close_menu();

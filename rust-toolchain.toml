@@ -1,0 +1,5 @@
+# Cargo 1.100 moved build script output one folder deeper, which breaks the DLL copying in ort-sys 2.0.0-rc.10.
+# Remove this file once `ort` is updated to a release that handles the new layout (rc.14 or later).
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"

@@ -13,13 +13,13 @@ fn origin_of(i: &Item) -> (Option<u64>, usize) {
     let digits = |s: &str| s.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u64>().ok();
     let page = name.split_once("_p").and_then(|(_, rest)| digits(rest)).map_or(0, |n| n as usize);
     let linked = |address: &str| ["/artworks/", "illust_id="].iter().find_map(|m| address.split_once(*m).and_then(|x| digits(x.1)));
-    let from_source = if source.contains("pximg.net") { digits(name) }
-        // Fanbox posts live under pixiv.net too, and their numbers are not artworks.
-        else if source.contains("pixiv.net") && !source.contains("fanbox") { linked(source).or_else(|| digits(name)) }
+    let from_source = if source.contains("/img-original/") || source.contains("/img-master/") { digits(name) }
+        // Fanbox posts live under Pixiv's domain too, and their numbers are not artworks.
+        else if crate::domains::name_of(source) == "pixiv" && !source.contains("fanbox") { linked(source).or_else(|| digits(name)) }
         else { None };
     // A save from the Pixiv tab with Danbooru's details keeps Danbooru's source, which can be anywhere:
     // the artwork it was saved from is only in `saved_from`.
-    let saved_from = Some(i.s("saved_from")).filter(|s| s.contains("pixiv.net")).and_then(linked);
+    let saved_from = Some(i.s("saved_from")).filter(|s| crate::domains::name_of(s) == "pixiv").and_then(linked);
     let recorded = i.meta["pixiv_id"].as_u64().or_else(|| i.meta["origin"]["id"].as_u64().filter(|_| i.meta["origin"]["site"] == "pixiv")).or(saved_from);
     (recorded.or(from_source), page)
 }

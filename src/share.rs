@@ -1,6 +1,7 @@
 //! Links to posts: the app's own `donmai://` form, the sites' post addresses, post numbers typed into a
 //! search box, and opening a link pasted with Ctrl+V.
 use super::*;
+use crate::domains::Site;
 use std::ops::RangeInclusive;
 
 /// How many digits a bare number needs to be searched as a post ID, per site. Outside this it is an
@@ -67,17 +68,16 @@ fn pawchive(service: &str, creator: &str, post: &str) -> Option<Link> {
 }
 
 /// The one post link in a text. Words around it, as in a site's share text, are passed over; a text with two
-/// links is not one. `nhentai` and `paw` are the configured servers' host names, which are accepted beside the
-/// usual ones. A link never changes which server is asked.
-pub fn parse(text: &str, nhentai: &str, paw: &str) -> Option<Link> {
+/// links is not one. Only the typed domains are known. A link never changes which server is asked.
+pub fn parse(text: &str) -> Option<Link> {
     if text.len() > 1000 { return None; }
-    let mut found = text.split_whitespace().filter_map(|w| parse_word(w, nhentai, paw));
+    let mut found = text.split_whitespace().filter_map(parse_word);
     let first = found.next()?;
     found.next().is_none().then_some(first)
 }
 
 /// One word as a link. A site's address may be written without its `https://`.
-fn parse_word(word: &str, nhentai: &str, paw: &str) -> Option<Link> {
+fn parse_word(word: &str) -> Option<Link> {
     let word = word.trim_start_matches(['<', '(']).trim_end_matches(['>', ')', ',', '.']);
     let (scheme, rest) = word.split_once("://").unwrap_or(("https", word));
     let rest = rest.split('#').next().unwrap_or("");
@@ -96,21 +96,28 @@ fn parse_word(word: &str, nhentai: &str, paw: &str) -> Option<Link> {
     let (host, path) = parts.split_first()?;
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
+    let typed = |site| { let own = domains::get(site); !own.is_empty() && own == host };
     match (host, path) {
         ("danbooru.donmai.us" | "safebooru.donmai.us", ["posts", id]) => number(id).map(Link::Danbooru),
-        ("pixiv.net", ["artworks" | "i", id, ..] | [_, "artworks", id, ..]) => number(id).map(Link::Pixiv),
-        ("pixiv.net", ["member_illust.php"]) => query.split('&').find_map(|q| q.strip_prefix("illust_id=")).and_then(number).map(Link::Pixiv),
-        ("i.pximg.net", [.., file]) => pximg_id(file).map(Link::Pixiv),
-        (h, ["g", id, ..]) if h == "nhentai.net" || h == nhentai => number(id).map(Link::Nhentai),
-        (h, [s, "user", c, "post", p, ..]) if h == "pawchive.pw" || h == "pawchive.st" || h == paw => pawchive(s, c, p),
+        (_, ["artworks" | "i", id, ..] | [_, "artworks", id, ..]) if typed(Site::Pixiv) => number(id).map(Link::Pixiv),
+        (_, ["member_illust.php"]) if typed(Site::Pixiv) => query.split('&').find_map(|q| q.strip_prefix("illust_id=")).and_then(number).map(Link::Pixiv),
+        (_, ["img-original" | "img-master", .., file] | ["c", _, "img-master", .., file]) => image_id(file).map(Link::Pixiv),
+        (_, ["g", id, ..]) if typed(Site::Nhentai) => number(id).map(Link::Nhentai),
+        (_, [s, "user", c, "post", p, ..]) if typed(Site::Pawchive) => pawchive(s, c, p),
         _ => None,
     }
 }
 
 /// The artwork of one of Pixiv's image files, which are named `<artwork>_p0...` or `<artwork>_ugoira...`.
-fn pximg_id(file: &str) -> Option<u64> {
+fn image_id(file: &str) -> Option<u64> {
     let (id, rest) = file.split_once('_')?;
     (rest.starts_with('p') || rest.starts_with("ugoira")).then(|| number(id)).flatten()
+}
+
+/// An artwork's page, once the Pixiv domain is typed.
+fn artwork(id: u64) -> Option<String> {
+    let own = domains::get(Site::Pixiv);
+    (!own.is_empty()).then(|| format!("https://www.{own}/artworks/{id}"))
 }
 
 /// Where a library item was saved from, as an address.
@@ -120,10 +127,11 @@ pub fn saved_link(i: &Item) -> Option<String> {
     if let Some(from) = web(i.meta["saved_from"].as_str().unwrap_or("")) { return Some(from); }
     let origin = &i.meta["origin"];
     match origin["site"].as_str() {
-        Some("pixiv") => if let Some(id) = origin["id"].as_u64() { return Some(format!("https://www.pixiv.net/artworks/{id}")); },
+        Some("pixiv") => if let Some(url) = origin["id"].as_u64().and_then(artwork) { return Some(url); },
         Some("pawchive") => {
             if let [s, c, p] = origin["id"].as_str().unwrap_or("").split('/').collect::<Vec<_>>().as_slice() {
-                return Some(format!("https://pawchive.pw/{s}/user/{c}/post/{p}"));
+                let own = domains::get(Site::Pawchive);
+                if !own.is_empty() { return Some(format!("https://{own}/{s}/user/{c}/post/{p}")); }
             }
         }
         _ => {}
@@ -133,8 +141,8 @@ pub fn saved_link(i: &Item) -> Option<String> {
     match i.downloaded_from() {
         None | Some("danbooru") => danbooru,
         // Danbooru often names Pixiv's image file as the source: the artwork's page is the address to share.
-        Some("pixiv") => match parse(i.s("source"), "", "") {
-            Some(Link::Pixiv(id)) => Some(format!("https://www.pixiv.net/artworks/{id}")),
+        Some("pixiv") => match parse(i.s("source")) {
+            Some(Link::Pixiv(id)) => artwork(id).or_else(|| web(i.s("source"))).or(danbooru),
             _ => web(i.s("source")).or(danbooru),
         },
         _ => web(i.s("source")).or(danbooru),
@@ -177,15 +185,7 @@ impl App {
     }
 
     fn link_in(&self, text: &str) -> Option<Link> {
-        #[cfg(addon_nhentai)]
-        let nhentai = host(&self.nhentai_url);
-        #[cfg(not(addon_nhentai))]
-        let nhentai = String::new();
-        #[cfg(addon_pawchive)]
-        let paw = host(&self.pawchive_domain);
-        #[cfg(not(addon_pawchive))]
-        let paw = String::new();
-        parse(text, &nhentai, &paw)
+        parse(text)
     }
 
     fn open_link(&mut self, ctx: &egui::Context, link: Link) {
@@ -211,13 +211,4 @@ impl App {
         self.settings = false;
         self.browse_on(ctx, site, link.query());
     }
-}
-
-/// The host name of a typed server address; empty for none.
-#[cfg(any(addon_nhentai, addon_pawchive))]
-fn host(address: &str) -> String {
-    let address = address.trim().to_ascii_lowercase();
-    let address = address.split_once("://").map_or(address.as_str(), |x| x.1);
-    let host = address.split('/').next().unwrap_or("");
-    host.strip_prefix("www.").unwrap_or(host).to_string()
 }

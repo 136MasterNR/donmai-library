@@ -69,7 +69,8 @@ impl Addon for PawchiveAddon {
         }
     }
 
-    fn settings_cards(&self, app: &mut App, ctx: &egui::Context, ui: &mut Ui) { app.pawchive_cards(ctx, ui) }
+    fn settings_cards(&self, app: &mut App, _ctx: &egui::Context, ui: &mut Ui) { app.pawchive_cards(ui) }
+    fn tagger_colour(&self) -> Option<Color32> { Some(Color32::from_rgb(0xE2, 0x69, 0x86)) }
 
     /// Tab 0 is the Browser, tab 1 Artists.
     fn tab_now(&self, app: &App) -> Option<(u8, String)> {

@@ -1,13 +1,18 @@
-//! The Pixiv backend. Takes the Pixiv login from Firefox's cookies or a session copied from Chrome, talks to pixiv.net's
+//! The Pixiv backend. Takes the Pixiv login from Firefox's cookies or a session copied from Chrome, talks to Pixiv's
 //! web API (endpoints as in Pixiv-API: search-web and illust-web) and finds the
 //! Danbooru post that belongs to a Pixiv ID.
 use serde_json::Value;
+use crate::domains::{self, Site};
 use std::{io::Read, path::{Path, PathBuf}, time::{Duration, SystemTime, UNIX_EPOCH}};
 
-pub const LOGIN_HINT: &str = "No Pixiv login was found. Log in to pixiv.net in Firefox, or paste your Chrome session in Settings.";
+pub const LOGIN_HINT: &str = "No Pixiv login was found. Log in to Pixiv in Firefox, or paste your Chrome session in Settings.";
 /// The choices of where the login comes from; the setting is a position in this list.
 pub const BROWSERS: [&str; 3] = ["Auto", "Firefox", "Chrome"];
-const SITE: &str = "https://www.pixiv.net";
+/// The site at the typed domain.
+fn site() -> Result<String, String> {
+    let domain = domains::get(Site::Pixiv);
+    if domain.is_empty() { Err(domains::NOT_FOUND.into()) } else { Ok(format!("https://www.{domain}")) }
+}
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 /// Shared by the site and its image host.
@@ -21,8 +26,9 @@ fn client() -> ureq::Agent {
 
 /// Tag suggestions for a typed word: (tag, translation, uses). The answer has no usual envelope.
 pub fn suggest(word: &str) -> Result<Vec<(String, String, u64)>, String> {
-    let request = client().get(&format!("{SITE}/rpc/cps.php")).query("keyword", word)
-        .timeout(Duration::from_secs(10)).set("Referer", &format!("{SITE}/"));
+    let origin = site()?;
+    let request = client().get(&format!("{origin}/rpc/cps.php")).query("keyword", word)
+        .timeout(Duration::from_secs(10)).set("Referer", &format!("{origin}/"));
     let answer: Value = serde_json::from_reader(LIMIT.run(|| request.call())?.into_reader()).map_err(|e| e.to_string())?;
     Ok(answer["candidates"].as_array().ok_or("Unexpected answer from Pixiv")?.iter().filter_map(|c| Some((
         c["tag_name"].as_str()?.to_string(),
@@ -64,8 +70,8 @@ fn profile_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// The Cookie header for pixiv.net from one profile's cookie file, if it holds a login.
-fn read_profile(db: &Path) -> Option<String> {
+/// The Cookie header for Pixiv from one profile's cookie file, if it holds a login.
+fn read_profile(db: &Path, domain: &str) -> Option<String> {
     // Firefox keeps the file open and its newest writes in the -wal file, so copies of both are read.
     let tmp = std::env::temp_dir().join(format!("donmai-firefox-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).ok()?;
@@ -75,9 +81,9 @@ fn read_profile(db: &Path) -> Option<String> {
         let wal = db.with_file_name("cookies.sqlite-wal");
         if wal.exists() { let _ = std::fs::copy(&wal, tmp.join("cookies.sqlite-wal")); }
         let conn = rusqlite::Connection::open(&copy).ok()?;
-        let mut q = conn.prepare("SELECT name, value, expiry FROM moz_cookies WHERE host = 'pixiv.net' OR host LIKE '%.pixiv.net'").ok()?;
+        let mut q = conn.prepare("SELECT name, value, expiry FROM moz_cookies WHERE host = ?1 OR host LIKE '%.' || ?1").ok()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2).unwrap_or(0)))).ok()?;
+        let rows = q.query_map([domain], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2).unwrap_or(0)))).ok()?;
         let mut parts = vec![];
         let mut logged_in = false;
         for (name, value, expiry) in rows.flatten() {
@@ -101,7 +107,7 @@ fn is_session(value: &str) -> bool {
         && !token.is_empty() && token.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-/// The Cookie header for what was copied out of Chrome: the whole Cookie header of a pixiv.net request
+/// The Cookie header for what was copied out of Chrome: the whole Cookie header of a Pixiv request
 /// (best, as Pixiv then sees the same visitor as in Chrome), or just the PHPSESSID, with or without its
 /// name. Chrome on Windows encrypts its cookies so that only Chrome can read them, so they are pasted.
 pub fn pasted_session(text: &str) -> Option<String> {
@@ -132,8 +138,9 @@ fn chrome_session(text: &str) -> Option<String> {
 /// The Cookie header for the chosen browser (a position in `BROWSERS`). Auto takes Firefox's login,
 /// and the Chrome session when Firefox has none.
 pub fn session(browser: usize, chrome: &str) -> Result<String, String> {
+    site()?;
     match browser {
-        1 => firefox_session().map_err(|_| "No Pixiv login was found in Firefox. Log in to pixiv.net there, then check again.".into()),
+        1 => firefox_session().map_err(|_| "No Pixiv login was found in Firefox. Log in to Pixiv there, then check again.".into()),
         2 => chrome_session(chrome).ok_or_else(|| "No Chrome session is saved. Paste it in Settings, Pixiv login.".into()),
         _ => firefox_session().or_else(|e| chrome_session(chrome).ok_or(e)),
     }
@@ -141,12 +148,14 @@ pub fn session(browser: usize, chrome: &str) -> Result<String, String> {
 
 /// The Cookie header from Firefox's most recently used profile that is logged in to Pixiv.
 fn firefox_session() -> Result<String, String> {
+    let domain = domains::get(Site::Pixiv);
+    if domain.is_empty() { return Err(domains::NOT_FOUND.into()); }
     let mut best: Option<(SystemTime, String, PathBuf)> = None;
     for root in profile_roots() {
         for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
             let db = entry.path().join("cookies.sqlite");
             let Ok(modified) = std::fs::metadata(&db).and_then(|m| m.modified()) else { continue };
-            let Some(cookie) = read_profile(&db) else { continue };
+            let Some(cookie) = read_profile(&db, &domain) else { continue };
             if best.as_ref().map_or(true, |b| modified > b.0) { best = Some((modified, cookie, entry.path())); }
         }
     }
@@ -272,7 +281,7 @@ pub fn bilingual(typed: &str) -> String {
     out.join(" ")
 }
 
-// ---- pixiv.net ----
+// ---- The site ----
 
 fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
@@ -280,8 +289,9 @@ fn encode(s: &str) -> String {
 
 /// A GET on the web API; the answer's "body".
 fn web(path: &str, query: &[(&str, &str)], cookie: &str) -> Result<Value, String> {
-    let mut request = client().get(&format!("{SITE}{path}")).timeout(Duration::from_secs(20))
-        .set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("Referer", &format!("{SITE}/")).set("Accept", "application/json");
+    let origin = site()?;
+    let mut request = client().get(&format!("{origin}{path}")).timeout(Duration::from_secs(20))
+        .set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("Referer", &format!("{origin}/")).set("Accept", "application/json");
     for (k, v) in query { request = request.query(k, v); }
     let answer: Value = serde_json::from_reader(LIMIT.run(|| request.call())?.into_reader()).map_err(|e| e.to_string())?;
     if answer["error"].as_bool() == Some(true) {
@@ -294,12 +304,13 @@ fn web(path: &str, query: &[(&str, &str)], cookie: &str) -> Result<Value, String
 static TOKEN: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 fn csrf_token(id: u64, cookie: &str) -> Result<String, String> {
+    let origin = site()?;
     if let Some((owner, token)) = TOKEN.lock().ok().and_then(|t| t.clone()) {
         if owner == cookie { return Ok(token); }
     }
     // Pixiv's bot protection can refuse one page and allow another, so both are tried, asked for as a browser would.
     let fetch = |path: &str| -> Result<String, String> {
-        let request = client().get(&format!("{SITE}{path}")).timeout(Duration::from_secs(20)).set("Cookie", cookie)
+        let request = client().get(&format!("{origin}{path}")).timeout(Duration::from_secs(20)).set("Cookie", cookie)
             .set("User-Agent", &user_agent(cookie))
             .set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8").set("Accept-Language", "en-US,en;q=0.5")
             .set("Sec-Fetch-Dest", "document").set("Sec-Fetch-Mode", "navigate").set("Sec-Fetch-Site", "none").set("Upgrade-Insecure-Requests", "1");
@@ -324,11 +335,12 @@ fn find_token(html: &str) -> Option<String> {
 
 /// A write to the web API, with the token it needs; the answer's "body". `id` is an artwork to read the token from.
 fn post(path: &str, id: u64, kind: &str, body: &str, cookie: &str, pasted: &str) -> Result<Value, String> {
+    let origin = site()?;
     // A token pasted in Settings is used as it is.
     let token = match pasted.trim() { "" => csrf_token(id, cookie)?, t => t.to_string() };
-    let request = client().post(&format!("{SITE}{path}")).timeout(Duration::from_secs(20))
-        .set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("x-csrf-token", &token).set("Origin", SITE)
-        .set("Referer", &format!("{SITE}/artworks/{id}")).set("Accept", "application/json").set("Content-Type", kind);
+    let request = client().post(&format!("{origin}{path}")).timeout(Duration::from_secs(20))
+        .set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("x-csrf-token", &token).set("Origin", &origin)
+        .set("Referer", &format!("{origin}/artworks/{id}")).set("Accept", "application/json").set("Content-Type", kind);
     // A refused token is asked for again next time.
     let forget = |e: String| { if let Ok(mut t) = TOKEN.lock() { *t = None; } e };
     let answer: Value = serde_json::from_reader(LIMIT.run(|| request.send_string(body)).map_err(forget)?.into_reader()).map_err(|e| e.to_string())?;
@@ -461,15 +473,17 @@ fn master_parts(thumb: &str) -> Option<(&str, String)> {
 
 /// An image from Pixiv's image host, which wants the site as referrer.
 pub fn image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let origin = site()?;
     let mut bytes = vec![];
-    LIMIT.run(|| client().get(url).set("Referer", &format!("{SITE}/")).call())?
+    LIMIT.run(|| client().get(url).set("Referer", &format!("{origin}/")).call())?
         .into_reader().take(limit).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
 }
 
 /// `image` for something large enough to show how far it has got.
 pub fn download(url: &str, limit: u64, progress: &crate::player::Progress) -> Result<Vec<u8>, String> {
-    let response = LIMIT.run(|| client().get(url).set("Referer", &format!("{SITE}/")).call())?;
+    let origin = site()?;
+    let response = LIMIT.run(|| client().get(url).set("Referer", &format!("{origin}/")).call())?;
     let mut bytes = vec![];
     crate::player::copy(response, &mut bytes, limit, progress)?;
     Ok(bytes)
@@ -518,7 +532,7 @@ fn artist_ref(v: &str) -> Artist {
     if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) {
         if let Ok(n) = v.parse() { return Artist::Id(n); }
     }
-    // Profile links: pixiv.net/users/123, pixiv.net/en/users/123 and the old member.php?id=123.
+    // Profile links: .../users/123, .../en/users/123 and the old member.php?id=123.
     for marker in ["/users/", "member.php?id="] {
         if let Some((_, tail)) = v.split_once(marker) {
             let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -552,7 +566,7 @@ pub fn parse_artist(typed: &str) -> Option<(Artist, String)> {
 /// address of a profile is enough. Everything else stays as typed.
 pub fn normalize_paste(text: &str) -> String {
     text.split_whitespace().map(|w| match artist_ref(w) {
-        Artist::Id(n) if w.contains("pixiv.net") => format!("artist:{n}"),
+        Artist::Id(n) if domains::name_of(w) == "pixiv" => format!("artist:{n}"),
         _ => w.to_string(),
     }).collect::<Vec<_>>().join(" ")
 }
@@ -586,8 +600,8 @@ pub fn work(id: u64, cookie: &str) -> Result<Vec<Value>, String> {
 }
 
 /// The sites whose addresses are taken from a profile's free text. Its link fields are taken whole.
-const BIO_SITES: [&str; 14] = ["fanbox.cc", "pixiv.net/fanbox", "patreon.com", "fantia.jp", "subscribestar.", "boosty.to", "gumroad.com",
-    "dlsite.com", "booth.pm", "skeb.jp", "ko-fi.com", "twitter.com", "x.com", "linktr.ee"];
+const BIO_SITES: [&str; 13] = ["fanbox", "patreon", "fantia", "subscribestar", "boosty", "gumroad",
+    "dlsite", "booth", "skeb", "ko-fi", "twitter", "x", "linktr"];
 
 /// The web addresses written in a text. Each ends at the first character that cannot be part of one.
 fn addresses(text: &str) -> Vec<&str> {
@@ -604,8 +618,8 @@ fn addresses(text: &str) -> Vec<&str> {
 pub fn account(user: &str, cookie: &str) -> (crate::artist_links::Account, Option<String>) {
     use crate::artist_links::{link, merge, Account};
     if user.is_empty() || !user.bytes().all(|b| b.is_ascii_digit()) { return (Account::default(), None); }
-    let home = format!("{SITE}/users/{user}");
-    let mut links = vec![link(&home)];
+    let home = site().map(|s| format!("{s}/users/{user}")).unwrap_or_default();
+    let mut links: Vec<Value> = (!home.is_empty()).then(|| link(&home)).into_iter().collect();
     let mut warning = None;
     match web(&format!("/ajax/user/{user}"), &[("full", "1"), ("lang", "en")], cookie) {
         Ok(body) => {
@@ -615,11 +629,9 @@ pub fn account(user: &str, cookie: &str) -> (crate::artist_links::Account, Optio
             found.extend(addresses(body["comment"].as_str().unwrap_or("")).into_iter().filter(|u| BIO_SITES.iter().any(|s| {
                 let k = crate::artist_links::key(u);
                 let host = k.split(['/', '?']).next().unwrap_or("");
-                match s.split_once('/') {
-                    Some(_) => k.starts_with(s),
-                    None if s.ends_with('.') => host.starts_with(s),
-                    None => host == *s || host.ends_with(&format!(".{s}")),
-                }
+                let name = domains::split(host).1;
+                // Pixiv's own address counts only when it leads to Fanbox.
+                name == *s || (*s == "fanbox" && name == "pixiv" && k[host.len()..].starts_with("/fanbox"))
             })));
             merge(&mut links, &found.iter().map(|u| link(u)).collect::<Vec<_>>());
         }
@@ -634,12 +646,14 @@ pub fn account(user: &str, cookie: &str) -> (crate::artist_links::Account, Optio
     (Account { home, links }, warning)
 }
 
-/// The Pixiv user an address is of. Only pixiv.net's own user addresses count.
+/// The Pixiv user an address is of. Only Pixiv's own user addresses count.
 fn pixiv_user(url: &str) -> Option<u64> {
     // Also turns member.php?id= into users/, and drops "www." and "en/".
     let page = crate::artist_links::key(url);
-    ["pixiv.net/users/", "pixiv.net/fanbox/creator/", "pixiv.net/member_illust.php?id="].iter()
-        .find_map(|start| page.strip_prefix(start)?.split(['/', '?', '&']).next()?.parse().ok())
+    let (host, rest) = page.split_once('/')?;
+    if domains::split(host).1 != "pixiv" { return None; }
+    ["users/", "fanbox/creator/", "member_illust.php?id="].iter()
+        .find_map(|start| rest.strip_prefix(start)?.split(['/', '?', '&']).next()?.parse().ok())
 }
 
 /// A name as compared with Danbooru's, which writes spaces as underscores.
@@ -699,8 +713,9 @@ fn user_from_posts(tag: &str, cookie: &str) -> Option<u64> {
 
 /// Pixiv's own user search. Its page links other accounts too, so only one that has exactly this name is taken.
 fn pixiv_named(name: &str, cookie: &str) -> Result<Option<(u64, String)>, String> {
-    let request = client().get(&format!("{SITE}/search_user.php")).query("nick", name).query("s_mode", "s_usr")
-        .timeout(Duration::from_secs(20)).set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("Referer", &format!("{SITE}/"));
+    let origin = site()?;
+    let request = client().get(&format!("{origin}/search_user.php")).query("nick", name).query("s_mode", "s_usr")
+        .timeout(Duration::from_secs(20)).set("Cookie", cookie).set("User-Agent", &user_agent(cookie)).set("Referer", &format!("{origin}/"));
     let html = LIMIT.run(|| request.call())?.into_string().map_err(|e| e.to_string())?;
     // The page also links the logged-in user's own profile.
     let own: Option<u64> = cookie.split("; ").find_map(|c| c.strip_prefix("PHPSESSID=")).and_then(|v| v.split('_').next()).and_then(|n| n.parse().ok());

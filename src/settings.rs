@@ -58,9 +58,6 @@ impl App {
                             if ui.button(format!("{}  Back", egui_phosphor::regular::ARROW_LEFT)).clicked() { self.settings = false; }
                             ui.heading("Settings");
                         });
-                        card(ui, "Image viewer", |ui| self.viewer_settings(ui));
-                        card(ui, "Video (ffmpeg)", ffmpeg_setup::settings);
-                        card(ui, "Folders", |ui| self.folder_settings(ctx, ui));
                         self.addon_settings(ctx, ui);
                         card(ui, "Sync with the site", |ui| {
                             ui.label("This is not automatic. On the site, click \"Sync library\" and pick this file:");
@@ -78,6 +75,12 @@ impl App {
                             });
                         });
                         card(ui, "Messages and logs", |ui| self.log_settings(ui));
+                        card(ui, "Folders", |ui| self.folder_settings(ctx, ui));
+                        card(ui, "Image viewer", |ui| self.viewer_settings(ui));
+                        // One card for every add-on that uses the model, in the first one's colour.
+                        #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+                        if let Some(colour) = self.active_addons().iter().find_map(|a| a.tagger_colour()) { self.tagger_card(ctx, ui, colour); }
+                        card(ui, "Video (ffmpeg)", ffmpeg_setup::settings);
                         ui.add_space(18.0);
                     });
                 });
@@ -154,4 +157,20 @@ pub(crate) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) -> egui
         ui.label(RichText::new(title).strong().size(16.0));
         body(ui);
     }).response
+}
+
+/// The page of a tab whose site has no address yet. Returns whether Settings was asked for.
+pub(crate) fn no_domain(ctx: &egui::Context) -> bool {
+    let mut open = false;
+    egui::CentralPanel::default().show(ctx, |ui| {
+        ui.add_space((ui.available_height() * 0.3).max(40.0));
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new(egui_phosphor::regular::GLOBE).size(64.0).color(MUTED));
+            ui.label(RichText::new(crate::domains::NOT_FOUND).size(28.0).strong());
+            ui.label(RichText::new("Type this site's domain in Settings.").size(16.0).color(MUTED));
+            ui.add_space(8.0);
+            open = ui.button("Settings").clicked();
+        });
+    });
+    open
 }

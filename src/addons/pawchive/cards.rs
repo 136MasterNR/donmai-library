@@ -1,6 +1,7 @@
 //! The Pawchive add-on's cards on the Settings page.
 use crate::*;
 use crate::settings::card;
+use crate::domains::{self, Site};
 use super::{api, cookies, hosts};
 
 impl App {
@@ -9,26 +10,30 @@ impl App {
         cookies::configure(self.pawchive_browser, &self.pawchive_session, &self.pawchive_agent, &self.pawchive_session_domain);
     }
 
-    pub fn pawchive_cards(&mut self, ctx: &egui::Context, ui: &mut Ui) {
+    pub fn pawchive_cards(&mut self, ui: &mut Ui) {
         card(ui, "Pawchive", |ui| self.pawchive_settings(ui));
-        // The other add-ons show the same card; it is only needed here without them.
-        let shown = (cfg!(addon_pixiv) && self.addons.is_on("pixiv")) || (cfg!(addon_nhentai) && self.addons.is_on("nhentai"));
-        if !shown { self.tagger_card(ctx, ui, Color32::from_rgb(0xE2, 0x69, 0x86)); }
     }
 
     fn pawchive_settings(&mut self, ui: &mut Ui) {
         ui.label("Domain");
-        if ui.add(egui::TextEdit::singleline(&mut self.pawchive_domain).hint_text(api::DEFAULT_DOMAIN).desired_width(320.0)).changed() {
-            if api::clean_domain(&self.pawchive_domain) != api::domain() {
+        if ui.add(egui::TextEdit::singleline(&mut self.pawchive_domain).desired_width(320.0)).changed() {
+            if domains::clean(&self.pawchive_domain) != api::domain() {
                 // What is on the tab came from the old domain.
                 self.clear_pawchive(ui.ctx());
                 self.clear_pawchive_artists(ui.ctx());
                 self.pawchive.view = None;
+                domains::set(Site::Pawchive, &self.pawchive_domain);
                 api::configure(&self.pawchive_domain);
             }
             if let Err(e) = save_config(serde_json::json!({ "pawchive_domain": self.pawchive_domain })) { self.status = e.to_string(); }
         }
-        ui.label(RichText::new(format!("Using {}", api::site())).color(MUTED));
+        if api::domain().is_empty() { ui.label(RichText::new(domains::NOT_FOUND).color(Color32::LIGHT_RED)); }
+        else { ui.label(RichText::new(format!("Using {}", api::site())).color(MUTED)); }
+        ui.label("Fanbox domain (optional, for Fanbox's own files)");
+        if ui.add(egui::TextEdit::singleline(&mut self.fanbox_domain).desired_width(320.0)).changed() {
+            domains::set(Site::Fanbox, &self.fanbox_domain);
+            if let Err(e) = save_config(serde_json::json!({ "fanbox_domain": self.fanbox_domain })) { self.status = e.to_string(); }
+        }
         ui.add_space(8.0);
         ui.label("Image hosts");
         for host in hosts::known() {
@@ -55,7 +60,7 @@ impl App {
             }
         });
         ui.label(RichText::new("Browsing works without a login. Favorites need one.").color(MUTED));
-        if self.pawchive_browser != 1 {
+        if self.pawchive_browser != 1 && !api::domain().is_empty() {
             ui.label(format!("Chrome keeps other programs out of its cookies, so copy yours: on {} press F12, open Network, reload, click the first request and copy the whole Cookie request header.", api::domain()));
             ui.horizontal(|ui| {
                 if ui.add(egui::TextEdit::singleline(&mut self.pawchive_session).password(true).hint_text("Cookie header").desired_width(320.0)).changed() {

@@ -5,7 +5,6 @@ use serde_json::Value;
 use std::{collections::BTreeMap, io::BufReader, sync::{Arc, Mutex}, time::Duration};
 use super::cookies;
 
-pub const DEFAULT_DOMAIN: &str = "pawchive.pw";
 /// Posts in one page of a list.
 pub const PER_PAGE: u32 = 50;
 static LIMIT: ratelimit::Limit = ratelimit::Limit::new("Pawchive");
@@ -25,17 +24,8 @@ static CREATORS: Mutex<Option<Arc<Vec<Creator>>>> = Mutex::new(None);
 /// their posts has a blocked tag.
 static AI: Mutex<BTreeMap<String, (bool, bool)>> = Mutex::new(BTreeMap::new());
 
-/// A typed domain or address as a bare host name; the default for an empty or unusable one.
-pub fn clean_domain(text: &str) -> String {
-    let text = text.trim().to_lowercase();
-    let text = text.split_once("://").map_or(text.as_str(), |x| x.1);
-    let host = text.split(['/', '?', '#']).next().unwrap_or("").trim_matches('.');
-    let usable = host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
-    if usable { host.to_string() } else { DEFAULT_DOMAIN.to_string() }
-}
-
 pub fn configure(domain: &str) {
-    if let Ok(mut d) = DOMAIN.lock() { *d = clean_domain(domain); }
+    if let Ok(mut d) = DOMAIN.lock() { *d = crate::domains::clean(domain); }
     if let Ok(mut c) = CREATORS.lock() { *c = None; }
     if let Ok(mut a) = AI.lock() { a.clear(); }
     super::hosts::forget();
@@ -98,7 +88,7 @@ fn send(method: &str, url: &str, accept: &str, query: &[(&str, String)]) -> Resu
 }
 
 fn send_with(agent: ureq::Agent, method: &str, url: &str, accept: &str, query: &[(&str, String)]) -> Result<ureq::Response, String> {
-    if domain().is_empty() { return Err("The Pawchive add-on is off".into()); }
+    if domain().is_empty() { return Err(crate::domains::NOT_FOUND.into()); }
     let login = cookies::login(&domain());
     let mut r = agent.request(method, url).set("User-Agent", &login.agent).set("Accept", accept);
     for (k, v) in query { r = r.query(k, v); }
@@ -342,7 +332,7 @@ fn as_browser(url: &str) -> Result<ureq::Response, String> {
 
 /// Bytes `from..to` of a file, and the whole file's size. Fails if the server sends the whole file instead.
 pub fn range(url: &str, from: u64, to: u64) -> Result<(Vec<u8>, u64), String> {
-    if domain().is_empty() { return Err("The Pawchive add-on is off".into()); }
+    if domain().is_empty() { return Err(crate::domains::NOT_FOUND.into()); }
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     let agent = AGENT.get_or_init(|| ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("donmai-library/0.1").build());
     let wanted = format!("bytes={from}-{}", to.saturating_sub(1));
@@ -367,7 +357,7 @@ pub fn fetch(url: &str, progress: &player::Progress) -> Result<Vec<u8>, String> 
 
 /// Downloads a file of at most `limit` bytes into `to`.
 pub fn fetch_to(url: &str, to: &mut impl std::io::Write, limit: u64, progress: &player::Progress) -> Result<(), String> {
-    if domain().is_empty() { return Err("The Pawchive add-on is off".into()); }
+    if domain().is_empty() { return Err(crate::domains::NOT_FOUND.into()); }
     let refused = |answer: &Result<ureq::Response, String>| matches!(answer, Err(e) if e.contains("status code 403") || e.contains("status code 503"));
     let mut answer = plain(url);
     // A refusal is often passing, so it is asked again both ways, a little later each time.

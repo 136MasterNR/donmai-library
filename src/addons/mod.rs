@@ -47,6 +47,8 @@ pub trait Addon: Sync + Send {
     fn title_tabs(&self, _app: &mut App, _ctx: &egui::Context, _ui: &mut Ui) {}
     /// Its cards on the Settings page.
     fn settings_cards(&self, _app: &mut App, _ctx: &egui::Context, _ui: &mut Ui) {}
+    /// The colour it gives the "Tag model" card on the Settings page, if it saves with the model.
+    fn tagger_colour(&self) -> Option<Color32> { None }
     /// Which of its tabs is open, counted from 0, and what it has searched for. For Back and Forward.
     fn tab_now(&self, _app: &App) -> Option<(u8, String)> { None }
     /// Opens one of its tabs again, searching again if it has moved on to something else.

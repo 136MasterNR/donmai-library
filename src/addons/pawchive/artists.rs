@@ -3,6 +3,7 @@
 //!
 //! "Find artist" (`find:tag`): the Pawchive creators that an artist tag's links and names lead to. Besides the tag, the artist is looked for under their other names on Danbooru, their nickname on Pixiv
 //! and the @names in their links. Creators found by a link come first; those that only share a name are marked so.
+use crate::domains::{self, Site};
 use crate::*;
 use crate::view::{fill_uv, tile_shadow};
 use serde_json::Value;
@@ -31,13 +32,15 @@ fn squash(s: &str) -> String {
         .filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// The Pixiv user ID, which Pawchive files a Fanbox creator under, for the name in a "name.fanbox.cc" address.
+/// The Pixiv user ID, which Pawchive files a Fanbox creator under, for the name in a creator's own Fanbox address.
 /// Fanbox is asked, so it works whatever the creator calls themselves. A failed lookup is not remembered.
 fn fanbox_user(name: &str) -> Option<String> {
     if !api::safe(name) { return None; }
     if let Some(known) = tagcache::get("fanbox:user", name) { return known.as_str().map(String::from); }
-    let response = browser::agent().get("https://api.fanbox.cc/creator.get").query("creatorId", name)
-        .timeout(std::time::Duration::from_secs(20)).set("Origin", "https://www.fanbox.cc").set("Accept", "application/json").call().ok()?;
+    let fanbox = domains::get(Site::Fanbox);
+    if fanbox.is_empty() { return None; }
+    let response = browser::agent().get(&format!("https://api.{fanbox}/creator.get")).query("creatorId", name)
+        .timeout(std::time::Duration::from_secs(20)).set("Origin", &format!("https://www.{fanbox}")).set("Accept", "application/json").call().ok()?;
     let answer: Value = serde_json::from_reader(response.into_reader()).ok()?;
     let id = answer["body"]["user"]["userId"].as_str().map(String::from)?;
     tagcache::put("fanbox:user", name, Value::from(id.clone()));
@@ -50,23 +53,22 @@ fn account_of(url: &str) -> Option<(&'static str, String)> {
     let (path, query) = key.split_once('?').unwrap_or((&key, ""));
     let parts: Vec<&str> = path.split('/').collect();
     let (host, rest) = parts.split_first()?;
-    let found = match (*host, rest) {
-        ("patreon.com", ["user", ..]) => ("patreon", query.split('&').find_map(|p| p.strip_prefix("u="))?),
-        ("patreon.com", ["c" | "cw", name, ..]) => ("patreon", *name),
-        ("patreon.com", [name, ..]) if !["posts", "join", "home", "bepatron"].contains(name) => ("patreon", *name),
+    let (sub, site) = domains::split(host);
+    let found = match (site, rest) {
+        ("patreon", ["user", ..]) => ("patreon", query.split('&').find_map(|p| p.strip_prefix("u="))?),
+        ("patreon", ["c" | "cw", name, ..]) => ("patreon", *name),
+        ("patreon", [name, ..]) if !["posts", "join", "home", "bepatron"].contains(name) => ("patreon", *name),
         // A Fanbox creator's ID is their Pixiv user ID.
-        ("pixiv.net", ["users", id, ..]) | ("pixiv.net", ["fanbox", "creator", id, ..]) => ("fanbox", *id),
-        ("fanbox.cc", [name, ..]) => ("fanbox", name.strip_prefix('@')?),
-        ("fantia.jp", ["fanclubs", id, ..]) => ("fantia", *id),
-        ("boosty.to", [name, ..]) => ("boosty", *name),
-        ("gumroad.com", [name, ..]) => ("gumroad", *name),
-        ("subscribestar.com" | "subscribestar.adult", [name, ..]) => ("subscribestar", *name),
-        ("dlsite.com", rest) => ("dlsite", rest.iter().skip_while(|p| **p != "maker_id").nth(1)?.trim_end_matches(".html")),
-        (host, _) => match (host.strip_suffix(".fanbox.cc"), host.strip_suffix(".gumroad.com")) {
-            (Some(name), _) if name != "www" => ("fanbox", name),
-            (_, Some(name)) => ("gumroad", name),
-            _ => return None,
-        },
+        ("pixiv", ["users", id, ..]) | ("pixiv", ["fanbox", "creator", id, ..]) => ("fanbox", *id),
+        ("fanbox", [name, ..]) if sub.is_empty() => ("fanbox", name.strip_prefix('@')?),
+        ("fantia", ["fanclubs", id, ..]) => ("fantia", *id),
+        ("boosty", [name, ..]) => ("boosty", *name),
+        ("gumroad", [name, ..]) if sub.is_empty() => ("gumroad", *name),
+        ("subscribestar", [name, ..]) => ("subscribestar", *name),
+        ("dlsite", rest) => ("dlsite", rest.iter().skip_while(|p| **p != "maker_id").nth(1)?.trim_end_matches(".html")),
+        ("fanbox", _) if !sub.is_empty() => ("fanbox", sub),
+        ("gumroad", _) if !sub.is_empty() => ("gumroad", sub),
+        _ => return None,
     };
     (!found.1.is_empty()).then(|| (found.0, found.1.to_string()))
 }
@@ -77,13 +79,16 @@ fn handle_of(url: &str) -> Option<String> {
     let path = key.split('?').next().unwrap_or("");
     let parts: Vec<&str> = path.split('/').collect();
     let (host, rest) = parts.split_first()?;
-    let name = match (*host, rest) {
-        ("x.com", [name, ..]) if !["i", "intent", "home", "search", "hashtag"].contains(name) => *name,
-        ("pixiv.net", ["stacc", name, ..]) | ("pixiv.me", [name, ..]) => *name,
-        ("skeb.jp" | "youtube.com", [name, ..]) => name.strip_prefix('@')?,
-        ("bsky.app", ["profile", name, ..]) if !name.starts_with("did:") => name.strip_suffix(".bsky.social").unwrap_or(name),
-        ("instagram.com" | "twitch.tv" | "ko-fi.com" | "linktr.ee" | "deviantart.com", [name, ..]) if !["p", "profile.php"].contains(name) => *name,
-        (host, _) => host.strip_suffix(".booth.pm").or_else(|| host.strip_suffix(".tumblr.com"))?,
+    let (sub, site) = domains::split(host);
+    let name = match (site, rest) {
+        ("x", [name, ..]) if !["i", "intent", "home", "search", "hashtag"].contains(name) => *name,
+        ("pixiv", ["stacc", name, ..]) => *name,
+        ("pixiv", [name, ..]) if host.ends_with(".me") => *name,
+        ("skeb" | "youtube", [name, ..]) => name.strip_prefix('@')?,
+        ("bsky", ["profile", name, ..]) if !name.starts_with("did:") => name.split_once(".bsky.").map_or(*name, |x| x.0),
+        ("instagram" | "twitch" | "ko-fi" | "linktr" | "deviantart", [name, ..]) if !["p", "profile.php"].contains(name) => *name,
+        ("booth" | "tumblr", _) if !sub.is_empty() => sub,
+        _ => return None,
     };
     Some(name.to_string())
 }
@@ -115,7 +120,7 @@ fn pixiv_user(query: &str) -> Option<u64> { query.strip_prefix("pixiv#")?.parse(
 fn danbooru_tag(query: &str) -> Result<Option<String>, String> {
     let first = |found: &Value| found[0]["name"].as_str().map(String::from);
     if let Some(id) = pixiv_user(query) {
-        let url = format!("https://www.pixiv.net/users/{id}");
+        let url = format!("*pixiv*/users/{id}");
         return Ok(first(&browser::api("artists.json", &[("search[url_matches]", &url), ("search[is_deleted]", "false"), ("only", "name"), ("limit", "1")])?));
     }
     let names: Vec<&str> = query.split('|').map(|n| n.trim_matches('_')).filter(|n| !n.is_empty()).collect();
@@ -201,7 +206,8 @@ pub(super) fn find(tag: &str, saved: Saved, least: u64, mut send: impl FnMut(Car
     names.extend(saved.names);
     let mut note = None;
     if let Some(id) = user {
-        let mut own = vec![artist_links::link(&format!("https://www.pixiv.net/users/{id}"))];
+        let domain = domains::get(Site::Pixiv);
+        let mut own: Vec<Value> = (!domain.is_empty()).then(|| artist_links::link(&format!("https://www.{domain}/users/{id}"))).into_iter().collect();
         if saved.pixiv { own.extend(profile_links(id).iter().map(|u| artist_links::link(u))); }
         artist_links::merge(&mut links, &own);
     }
@@ -480,9 +486,9 @@ impl App {
         let mut saved = Saved { pixiv: cfg!(addon_pixiv) && self.addons.is_on("pixiv"), ..Default::default() };
         let mut seen = HashSet::new();
         // A Pixiv user is known by the artists whose links hold their profile.
-        let profile = pixiv_user(tag).map(|id| artist_links::key(&format!("https://www.pixiv.net/users/{id}")));
+        let profile = pixiv_user(tag).map(|id| ("fanbox", id.to_string()));
         let meant = |a: &Value| a["name"] == tag || profile.as_ref().is_some_and(|p| a["urls"].as_array().into_iter().flatten()
-            .filter_map(|u| u["url"].as_str()).any(|u| artist_links::key(u) == *p));
+            .filter_map(|u| u["url"].as_str()).any(|u| account_of(u).as_ref() == Some(p)));
         for i in self.items.iter().chain(&self.over_rating) {
             for a in i.meta["artists"].as_array().into_iter().flatten().filter(|a| meant(a)) {
                 for u in a["urls"].as_array().into_iter().flatten().filter_map(|u| u["url"].as_str()) {
@@ -803,6 +809,10 @@ impl App {
     }
 
     pub fn pawchive_artists_page(&mut self, ctx: &egui::Context) {
+        if api::domain().is_empty() {
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+            return;
+        }
         self.poll_pawchive_artists();
         egui::CentralPanel::default().show(ctx, |ui| {
             let go = self.pawchive_artist_bar(ui);

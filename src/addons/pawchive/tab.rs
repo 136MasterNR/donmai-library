@@ -12,7 +12,6 @@ use super::{api, artists, hosts, local, logo, unpack};
 
 const PAGE_LIMIT: u32 = 1000;
 const ROSE: Color32 = Color32::from_rgb(0x90, 0x2B, 0x4D);
-const SERVICES: [&str; 8] = ["patreon", "fanbox", "fantia", "boosty", "gumroad", "subscribestar", "discord", "dlsite"];
 
 fn brand() -> chrome::Brand { chrome::Brand { colour: ROSE, icon: logo() } }
 
@@ -84,7 +83,9 @@ fn fanbox_links(raw: &Value) -> Vec<String> {
         for attribute in ["href=\"", "src=\""] {
             let Some(url) = tag.split_once(attribute).and_then(|(_, tail)| tail.split('"').next()) else { continue };
             let url = unescape(url);
-            let Some(path) = bare(&url).strip_prefix("https://downloads.fanbox.cc/") else { continue };
+            let fanbox = crate::domains::get(crate::domains::Site::Fanbox);
+            if fanbox.is_empty() { continue; }
+            let Some(path) = bare(&url).strip_prefix(&format!("https://downloads.{fanbox}/")) else { continue };
             let picture = path.starts_with("images/post/") && extension(path).is_some();
             let video = (path.starts_with("files/post/") || path.starts_with("images/post/")) && path.to_ascii_lowercase().ends_with(".mp4");
             if (picture || video) && !out.contains(&url) { out.push(url); }
@@ -307,6 +308,7 @@ fn words_of(text: &str) -> Vec<(&str, &str)> {
 /// An address of the site written as a search; anything else stays as typed.
 pub(super) fn normalize(text: &str) -> String {
     let domain = api::domain();
+    if domain.is_empty() { return text.to_string(); }
     text.split_whitespace().map(|w| {
         let Some((_, path)) = w.split_once(&format!("{domain}/")) else { return w.to_string() };
         if let Some(query) = path.strip_prefix("posts/popular") {
@@ -1762,7 +1764,6 @@ impl App {
                         if preview_only(&v.raw) { ui.label(RichText::new("Preview only: there is no full file to save").color(Color32::from_rgb(255, 208, 0))); }
                         if let Some(date) = v.raw["published"].as_str() { ui.label(RichText::new(format!("Posted {date}")).color(MUTED)); }
                         if self.pawchive.asking.contains(&v.id) { ui.spinner(); }
-                        link(ui, &format!("{}/{s}/user/{c}/post/{p}", api::site()));
                         link(ui, &local::source(&s, &c, &p));
                     }
                 });
@@ -1842,6 +1843,10 @@ impl App {
     }
 
     pub fn pawchive_page(&mut self, ctx: &egui::Context) {
+        if api::domain().is_empty() {
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+            return;
+        }
         self.poll_pawchive();
         egui::CentralPanel::default().show(ctx, |ui| {
             let (mut rating, mut open, mut wanted, mut copy) = (self.max_rating, None, None, None);

@@ -57,7 +57,8 @@ impl Addon for PixivAddon {
         app.pixiv_tab(ctx, ui);
     }
 
-    fn settings_cards(&self, app: &mut App, ctx: &egui::Context, ui: &mut Ui) { app.pixiv_cards(ctx, ui) }
+    fn settings_cards(&self, app: &mut App, _ctx: &egui::Context, ui: &mut Ui) { app.pixiv_cards(ui) }
+    fn tagger_colour(&self) -> Option<Color32> { Some(tab::PIXIV_BLUE) }
 
     /// Tab 0 is Recommended, tab 1 the Browser.
     fn tab_now(&self, app: &App) -> Option<(u8, String)> {

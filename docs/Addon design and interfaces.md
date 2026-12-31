@@ -80,6 +80,7 @@ The trait is `Sync + Send`. `id`, `name`, `about`, `turn_on` and `turn_off` are 
 | `overlay(app, ctx)` | Draw its viewer over the page |
 | `end_frame(app, ctx)` | Per-frame cleanup and fetch control |
 | `settings_cards(app, ctx, ui)` | Its cards on the Settings page |
+| `tagger_colour` | Its colour for the shared Tag model card, if it saves with the model |
 | `tab_now(app)` | Current tab number and search, for history |
 | `go_to_tab(app, ctx, tab, search)` | Restore a tab, searching again if needed |
 | `post_now(app)`, `round_now(app)`, `reopen(app, ctx, post)` | Remember and reopen a post within its search |
@@ -139,7 +140,7 @@ Every add-on offers search, browse, view and save. What goes beyond that depends
 | Capability | What it does |
 | --- | --- |
 | Account login | Reads a browser’s session or takes a pasted one, with optional browser identity and write token |
-| Server address | Configurable address for a site that needs no login |
+| Domain | Typed by the user for every add-on; none is built in. Tabs show **Domain not found** until then |
 | Recommendations tab | A feed with Refresh, kept separately from the search tab’s results |
 | Bookmarking | Adds or removes a public bookmark on the site |
 | Translated search | Pairs English words with the site’s other-language tags and shows translations |

@@ -3,7 +3,6 @@ use crate::{browser, player, ratelimit};
 use serde_json::{json, Value};
 use std::{sync::Mutex, time::Duration};
 
-pub const DEFAULT_URL: &str = "https://nhentai.net";
 const MAX_GALLERY: u64 = 1_500_000_000;
 static LIMIT: ratelimit::Limit = ratelimit::Limit::new("The nhentai");
 
@@ -14,8 +13,8 @@ static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 
 pub fn configure(url: &str) {
     let url = url.trim().trim_end_matches('/').trim_end_matches("/api/v2");
-    let url = if url.is_empty() { DEFAULT_URL } else { url };
-    if let Ok(mut c) = CONFIG.lock() { *c = Some(Config { url: url.into(), ..Default::default() }); }
+    let url = if url.is_empty() || url.contains("://") { url.to_string() } else { format!("https://{url}") };
+    if let Ok(mut c) = CONFIG.lock() { *c = Some(Config { url, ..Default::default() }); }
 }
 
 /// Drops the settings, when the add-on is switched off.
@@ -40,7 +39,7 @@ fn agent() -> ureq::Agent {
 
 fn request(method: &str, path: &str, query: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
     let c = config();
-    if c.url.is_empty() { return Err("The nhentai add-on is off".into()); }
+    if c.url.is_empty() { return Err(crate::domains::NOT_FOUND.into()); }
     let mut r = agent().request(method, &format!("{}/api/v2/{path}", c.url)).timeout(Duration::from_secs(30));
     for (k, v) in query { r = r.query(k, v); }
     let mut status = 0;

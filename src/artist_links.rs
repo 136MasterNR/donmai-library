@@ -23,9 +23,12 @@ pub fn key(url: &str) -> String {
     let (path, query) = url.split_once('?').unwrap_or((url, ""));
     let mut path = path.trim_start_matches("www.").trim_end_matches('/').to_string();
     if let Some(rest) = path.strip_prefix("twitter.com/") { path = format!("x.com/{rest}"); }
-    if let Some(rest) = path.strip_prefix("pixiv.net/en/") { path = format!("pixiv.net/{rest}"); }
-    if path == "pixiv.net/member.php" {
-        if let Some(id) = query.split('&').find_map(|p| p.strip_prefix("id=")) { return format!("pixiv.net/users/{id}"); }
+    if let Some((host, rest)) = path.split_once('/').filter(|(host, _)| crate::domains::split(host).1 == "pixiv") {
+        let rest = rest.strip_prefix("en/").unwrap_or(rest);
+        if rest == "member.php" {
+            if let Some(id) = query.split('&').find_map(|p| p.strip_prefix("id=")) { return format!("{host}/users/{id}"); }
+        }
+        path = format!("{host}/{rest}");
     }
     let query: Vec<&str> = query.split('&').filter(|p| !p.is_empty() && !p.starts_with("utm_")).collect();
     if query.is_empty() { path } else { format!("{path}?{}", query.join("&")) }

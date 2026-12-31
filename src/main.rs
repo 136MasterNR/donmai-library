@@ -30,6 +30,7 @@ mod ffmpeg_samples;
 mod ratelimit;
 mod outside;
 mod share;
+mod domains;
 mod tagger;
 #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
 mod tagger_card;
@@ -127,6 +128,9 @@ struct App {
     /// The library's pictures by Pixiv artwork, for completing partly saved manga.
     #[cfg(addon_pixiv)]
     pixiv_works: addons::pixiv::Works,
+    /// The Pixiv domain, as typed.
+    #[cfg(addon_pixiv)]
+    pixiv_domain: String,
     /// The Pixiv tab that is not shown (Recommended or Browser).
     #[cfg(addon_pixiv)]
     pixiv_other: addons::pixiv::Pixiv,
@@ -147,9 +151,12 @@ struct App {
     pawchive_agent: String,
     #[cfg(addon_pawchive)]
     pawchive_session_domain: String,
-    /// The domain Pawchive is reached at, as typed; empty for the usual one.
+    /// The domain Pawchive is reached at, as typed.
     #[cfg(addon_pawchive)]
     pawchive_domain: String,
+    /// The Fanbox domain, as typed, for fetching Fanbox's own files.
+    #[cfg(addon_pawchive)]
+    fanbox_domain: String,
     /// Tags that only hidden images have.
     hidden: HashSet<String>,
 }
@@ -197,6 +204,7 @@ impl App {
         style::theme(&cc.egui_ctx);
         pixelgrid::install(&cc.egui_ctx);
         let cfg: serde_json::Value = std::fs::read(config()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        domains::load(&cfg);
         let path = |k: &str, d: PathBuf| cfg[k].as_str().map(PathBuf::from).unwrap_or(d);
         let mut app = App {
             inbox: path("inbox", dirs::download_dir().unwrap_or_default().join("donmai-library/inbox")),
@@ -230,6 +238,8 @@ impl App {
             #[cfg(addon_pixiv)]
             pixiv_works: Default::default(),
             #[cfg(addon_pixiv)]
+            pixiv_domain: cfg["pixiv_domain"].as_str().unwrap_or_default().to_string(),
+            #[cfg(addon_pixiv)]
             pixiv_other: Default::default(),
             #[cfg(addon_nhentai)]
             nhentai: Default::default(),
@@ -247,6 +257,8 @@ impl App {
             pawchive_session_domain: cfg["pawchive_session_domain"].as_str().unwrap_or_default().to_string(),
             #[cfg(addon_pawchive)]
             pawchive_domain: cfg["pawchive_domain"].as_str().unwrap_or_default().to_string(),
+            #[cfg(addon_pawchive)]
+            fanbox_domain: cfg["fanbox_domain"].as_str().unwrap_or_default().to_string(),
         };
         app.start_addons(&cc.egui_ctx);
         app.purge_deleted();
