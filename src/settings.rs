@@ -81,6 +81,8 @@ impl App {
                         #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
                         if let Some(colour) = self.active_addons().iter().find_map(|a| a.tagger_colour()) { self.tagger_card(ctx, ui, colour); }
                         card(ui, "Video (ffmpeg)", ffmpeg_setup::settings);
+                        // The version in Cargo.toml, set when the app is built.
+                        ui.vertical_centered(|ui| ui.label(RichText::new(concat!("Donmai Library v", env!("CARGO_PKG_VERSION"))).color(MUTED).size(12.0)));
                         ui.add_space(18.0);
                     });
                 });
