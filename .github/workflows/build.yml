@@ -16,13 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # ort-sys 2.0.0-rc.10 copies DLLs into this folder but does not create it
+      - name: Create examples folder
+        run: New-Item -ItemType Directory -Force target/release/examples
+
       - name: Build
         run: cargo build --release --locked
 
       - uses: actions/upload-artifact@v7
         with:
           name: donmai-library-windows-x64
-          path: target/release/donmai-library.exe
+          path: |
+            target/release/donmai-library.exe
+            target/release/*.dll
           if-no-files-found: error
 
   release:
@@ -39,4 +45,4 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" donmai-library.exe --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --generate-notes
