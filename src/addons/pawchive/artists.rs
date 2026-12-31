@@ -810,7 +810,7 @@ impl App {
 
     pub fn pawchive_artists_page(&mut self, ctx: &egui::Context) {
         if api::domain().is_empty() {
-            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pawchive"); }
             return;
         }
         self.poll_pawchive_artists();
@@ -822,7 +822,7 @@ impl App {
                     ui.add_space(60.0);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("Pawchive posts are unrated, so they show only when the rating limit is Explicit.").size(18.0));
-                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pawchive"); }
                     });
                     return;
                 }

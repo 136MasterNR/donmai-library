@@ -40,7 +40,7 @@ Each add-on is a folder under `src/addons/` with a `mod.rs`. `build.rs` turns on
 
 ### Run time
 
-A puzzle-piece button in the title bar opens a panel with each add-on’s name, one-sentence description and switch. A click outside closes it. Only explicit choices are stored, under `addons` in the config file, so a new add-on starts on.
+Each add-on has a section on the Settings tab with its switch, one-sentence description and settings cards. Only explicit choices are stored, under `addons` in the config file, so a new add-on starts on.
 
 | Moment | What happens |
 | --- | --- |
@@ -79,7 +79,8 @@ The trait is `Sync + Send`. `id`, `name`, `about`, `turn_on` and `turn_off` are 
 | `viewing(app)`, `close_view(app)` | Is a picture open in its viewer; close it |
 | `overlay(app, ctx)` | Draw its viewer over the page |
 | `end_frame(app, ctx)` | Per-frame cleanup and fetch control |
-| `settings_cards(app, ctx, ui)` | Its cards on the Settings page |
+| `needs_setup()` | Whether the Settings sidebar marks it as not set up |
+| `settings_cards(app, ctx, ui)` | Its cards in its Settings section |
 | `tagger_colour` | Its colour for the shared Tag model card, if it saves with the model |
 | `tab_now(app)` | Current tab number and search, for history |
 | `go_to_tab(app, ctx, tab, search)` | Restore a tab, searching again if needed |

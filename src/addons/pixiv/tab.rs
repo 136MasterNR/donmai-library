@@ -713,7 +713,7 @@ impl App {
     fn save_pixiv(&mut self, ctx: &egui::Context, id: u64) {
         // "Install Tagger": nothing to save yet, so Settings opens at the tag model.
         if self.pixiv_needs_tagger(id) {
-            (self.settings, self.browser.on, self.pixiv.on) = (true, false, false);
+            (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pixiv");
             self.flash_tagger = Some(ctx.input(|i| i.time));
             ctx.request_repaint();
             return;
@@ -1382,13 +1382,13 @@ impl App {
             }
         });
         if recheck { self.check_login(&ctx); }
-        if settings { (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); }
+        if settings { (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pixiv"); }
         true
     }
 
     pub fn pixiv_page(&mut self, ctx: &egui::Context) {
         if domains::get(Site::Pixiv).is_empty() {
-            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); }
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pixiv.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pixiv"); }
             return;
         }
         if matches!(self.pixiv.login, Login::Idle) { self.check_login(ctx); }

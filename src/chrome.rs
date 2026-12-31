@@ -188,8 +188,7 @@ impl App {
                     self.donmai_tabs(ctx, ui);
                     self.addon_title_tabs(ctx, ui);
                     ui.add_space(10.0);
-                    if ui.selectable_label(self.settings, icon::GEAR).on_hover_text("Settings").clicked() { self.settings = self.browser.on || self.addon_tab_on() || !self.settings; self.browser.on = false; self.leave_addon_tabs(); }
-                    self.addons_button(ui);
+                    if ui.selectable_label(self.settings, format!("{}  Settings", icon::GEAR)).clicked() { self.settings = true; self.browser.on = false; self.leave_addon_tabs(); }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -207,7 +206,7 @@ impl App {
     /// Library and Browser, held in one Donmai-coloured capsule behind the site's icon.
     fn donmai_tabs(&mut self, ctx: &egui::Context, ui: &mut Ui) {
         let tabs = [
-            (format!("{}  Library", icon::IMAGES), !self.browser.on && !self.addon_tab_on()),
+            (format!("{}  Library", icon::IMAGES), !self.browser.on && !self.addon_tab_on() && !self.settings),
             (format!("{}  Browser", icon::GLOBE), self.browser.on),
         ];
         // On orange, the chosen tab is the icon's dark outline colour, not the accent.

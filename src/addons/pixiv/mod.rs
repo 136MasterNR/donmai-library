@@ -57,6 +57,7 @@ impl Addon for PixivAddon {
         app.pixiv_tab(ctx, ui);
     }
 
+    fn needs_setup(&self) -> bool { crate::domains::get(crate::domains::Site::Pixiv).is_empty() }
     fn settings_cards(&self, app: &mut App, _ctx: &egui::Context, ui: &mut Ui) { app.pixiv_cards(ui) }
     fn tagger_colour(&self) -> Option<Color32> { Some(tab::PIXIV_BLUE) }
 

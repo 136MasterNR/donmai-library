@@ -449,7 +449,7 @@ impl App {
 
     fn save_nhentai(&mut self, ctx: &egui::Context, id: u64, raw: Arc<Value>) {
         if self.nhentai_needs_tagger(id) {
-            (self.settings, self.browser.on, self.nhentai.on) = (true, false, false);
+            (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("nhentai");
             self.flash_tagger = Some(ctx.input(|i| i.time));
             ctx.request_repaint();
             return;
@@ -868,7 +868,7 @@ impl App {
 
     pub fn nhentai_page(&mut self, ctx: &egui::Context) {
         if api::site().is_empty() {
-            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); }
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("nhentai"); }
             return;
         }
         self.poll_nhentai();
@@ -897,7 +897,7 @@ impl App {
                     ui.add_space(60.0);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("nhentai galleries are unrated, so they show only when the rating limit is Explicit.").size(18.0));
-                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); }
+                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.nhentai.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("nhentai"); }
                     });
                     return;
                 }

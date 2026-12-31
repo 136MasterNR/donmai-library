@@ -69,6 +69,7 @@ impl Addon for PawchiveAddon {
         }
     }
 
+    fn needs_setup(&self) -> bool { crate::domains::get(crate::domains::Site::Pawchive).is_empty() }
     fn settings_cards(&self, app: &mut App, _ctx: &egui::Context, ui: &mut Ui) { app.pawchive_cards(ui) }
     fn tagger_colour(&self) -> Option<Color32> { Some(Color32::from_rgb(0xE2, 0x69, 0x86)) }
 

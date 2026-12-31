@@ -19,27 +19,24 @@ impl App {
     }
 
     fn tagger_settings(&mut self, ctx: &egui::Context, ui: &mut Ui) {
-        ui.label("Pictures from add-ons that Danbooru does not have can only be saved with this model. It runs on this computer and names the tags; only tags Danbooru already has are kept, apart from the artist.");
+        let path = format!("Kept in {}", tagger::dir().display());
         match tagger::fetch_state() {
             tagger::Fetch::Busy(progress) => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(progress.fraction().map_or_else(|| "Downloading…".to_string(), |f| format!("Downloading… {:.0}%", f * 100.0)));
-                    if ui.button("Cancel").clicked() { progress.cancel(); }
-                });
+                let done = progress.fraction().map_or_else(|| "Downloading…".to_string(), |f| format!("Downloading… {:.0}%", f * 100.0));
+                if crate::settings::row(ui, &done, &path, |ui| ui.button("Cancel").clicked()) { progress.cancel(); }
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
             }
             state => {
                 let here = tagger::ready();
-                ui.horizontal(|ui| {
-                    if ui.button(if here { "Download again" } else { "Download the model" }).clicked() { tagger::start_download(ctx); }
-                    ui.label(RichText::new(if here { "Ready." } else { "Not downloaded yet. It is a few hundred megabytes." }).color(MUTED));
-                });
+                let name = if here { "Ready" } else { "Not downloaded (a few hundred MB)" };
+                let button = if here { "Download again" } else { "Download" };
+                if crate::settings::row(ui, name, &path, |ui| ui.button(button).clicked()) { tagger::start_download(ctx); }
                 if let tagger::Fetch::Failed(e) = state { ui.label(RichText::new(e).color(Color32::LIGHT_RED)); }
             }
         }
-        ui.add(egui::Label::new(RichText::new(format!("Kept in {}", tagger::dir().display())).color(MUTED)).wrap());
-        if ui.checkbox(&mut self.hide_install, "Hide the \"Install Tagger\" button").changed() {
+        ui.add(egui::Label::new(RichText::new("Add-on pictures that Danbooru does not have can only be saved with this model. It runs on this computer; only tags Danbooru already has are kept, apart from the artist.").color(MUTED).size(12.0)).wrap());
+        ui.separator();
+        if crate::settings::toggle_row(ui, "Hide the \"Install Tagger\" button", "On pictures that need the model.", &mut self.hide_install) {
             if let Err(e) = save_config(serde_json::json!({ "hide_install_tagger": self.hide_install })) { self.status = e.to_string(); }
         }
     }

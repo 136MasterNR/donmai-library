@@ -1220,7 +1220,7 @@ impl App {
 
     fn save_pawchive(&mut self, ctx: &egui::Context, id: u64, raw: Arc<Value>) {
         if self.pawchive_needs_tagger(id) {
-            (self.settings, self.browser.on, self.pawchive.on) = (true, false, false);
+            (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pawchive");
             self.flash_tagger = Some(ctx.input(|i| i.time));
             ctx.request_repaint();
             return;
@@ -1844,7 +1844,7 @@ impl App {
 
     pub fn pawchive_page(&mut self, ctx: &egui::Context) {
         if api::domain().is_empty() {
-            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+            if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pawchive"); }
             return;
         }
         self.poll_pawchive();
@@ -1877,7 +1877,7 @@ impl App {
                     ui.add_space(60.0);
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new("Pawchive posts are unrated, so they show only when the rating limit is Explicit.").size(18.0));
-                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); }
+                        if ui.button("Settings").clicked() { (self.settings, self.browser.on, self.pawchive.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("pawchive"); }
                     });
                     return;
                 }

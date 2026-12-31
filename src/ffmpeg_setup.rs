@@ -176,13 +176,27 @@ fn fetch(progress: &player::Progress) -> Result<(), String> {
 /// The card's contents.
 pub fn settings(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    ui.label("Videos are played, and saved animations are made, with ffmpeg.");
     let (checking, last, installing, error) = {
         let s = state();
         (s.checking, s.last.clone(), s.installing.clone(), s.install_error.clone())
     };
     // The first look at the page, and after an install.
     if last.is_none() && !checking && installing.is_none() { check(&ctx); }
+
+    crate::settings::row(ui, "ffmpeg", "Plays videos and saves animations.", |ui| {
+        if let Some(progress) = &installing {
+            if ui.button("Cancel").clicked() { progress.cancel(); }
+            return;
+        }
+        if ui.add_enabled(!checking, egui::Button::new("Check again")).clicked() { check(&ctx); }
+        if cfg!(windows) {
+            let here = player::beside_app().is_some_and(|p| p.is_file());
+            let label = if here { "Download again" } else { "Install ffmpeg" };
+            if ui.add_enabled(!checking, egui::Button::new(label))
+                .on_hover_text("About 110 MB from gyan.dev. ffmpeg.exe is put beside this app, and is used before one on PATH.")
+                .clicked() { install(&ctx); }
+        }
+    });
 
     match last.as_deref() {
         _ if checking || last.is_none() && installing.is_none() => {
@@ -197,24 +211,11 @@ pub fn settings(ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(progress.text());
-            if ui.button("Cancel").clicked() { progress.cancel(); }
         });
         ctx.request_repaint_after(Duration::from_millis(200));
-    } else {
-        ui.horizontal(|ui| {
-            if cfg!(windows) {
-                let here = player::beside_app().is_some_and(|p| p.is_file());
-                let label = if here { "Download again" } else { "Install ffmpeg" };
-                if ui.add_enabled(!checking, egui::Button::new(label))
-                    .on_hover_text("About 110 MB from gyan.dev. ffmpeg.exe is put beside this app, and is used before one on PATH.")
-                    .clicked() { install(&ctx); }
-            }
-            if ui.add_enabled(!checking, egui::Button::new("Check again")).clicked() { check(&ctx); }
-        });
-        if !cfg!(windows) {
-            let how = if cfg!(target_os = "macos") { "Install it with Homebrew: brew install ffmpeg" } else { "Install it with your system's package manager." };
-            ui.label(RichText::new(how).color(MUTED));
-        }
+    } else if !cfg!(windows) {
+        let how = if cfg!(target_os = "macos") { "Install it with Homebrew: brew install ffmpeg" } else { "Install it with your system's package manager." };
+        ui.label(RichText::new(how).color(MUTED));
     }
     if let Some(e) = error { ui.label(RichText::new(e).color(Color32::LIGHT_RED)); }
 }

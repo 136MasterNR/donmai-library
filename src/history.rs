@@ -3,14 +3,14 @@ use super::*;
 use egui::{Key, Modifiers, PointerButton};
 
 #[derive(Default, Clone, PartialEq)]
-pub struct View { folder: Option<String>, search: String, settings: bool, open: Option<u64>, tab: Tab, online: String,
+pub struct View { folder: Option<String>, search: String, open: Option<u64>, tab: Tab, online: String,
     /// The post open in an online tab's viewer.
     post: Option<u64> }
 
 /// Which tab is shown; `online` in a `View` is what the Browser tabs have searched for.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab { #[default] Library, Donmai, /// A tab of an add-on: its ID and the tab's number in it.
-    Addon(&'static str, u8) }
+    Addon(&'static str, u8), Settings(crate::settings::Section) }
 
 impl History {
     /// The Donmai search was corrected to real tags: the same place, not a new one.
@@ -28,16 +28,25 @@ pub struct History {
     results: std::collections::HashMap<Tab, (String, u64)>,
 }
 
+impl History {
+    /// The tab, and its search, last shown before Settings.
+    pub fn last_outside_settings(&self) -> Option<(Tab, String)> {
+        self.past.iter().rev().find(|v| !matches!(v.tab, Tab::Settings(_))).map(|v| (v.tab, v.online.clone()))
+    }
+}
+
 impl App {
     fn view_now(&self) -> View {
         let (tab, online) = if self.browser.on { (Tab::Donmai, self.browser.searched().to_string()) }
-            else { self.addon_tab_now().unwrap_or((Tab::Library, String::new())) };
+            else if let Some(addon) = self.addon_tab_now() { addon }
+            else if self.settings { (Tab::Settings(self.settings_section), String::new()) }
+            else { (Tab::Library, String::new()) };
         let post = match tab {
-            Tab::Library => None,
+            Tab::Library | Tab::Settings(_) => None,
             Tab::Donmai => self.browser.opened_post(),
             Tab::Addon(id, _) => self.addon_post(id),
         };
-        View { tab, online, post, folder: self.folder.clone(), search: self.search.clone(), settings: self.settings, open: self.open.as_ref().map(|i| i.id) }
+        View { tab, online, post, folder: self.folder.clone(), search: self.search.clone(), open: self.open.as_ref().map(|i| i.id) }
     }
 
     /// A post can only be reopened from the results it was opened in. After a tab's new search, the places
@@ -45,7 +54,7 @@ impl App {
     fn drop_old_posts(&mut self) {
         let now = self.view_now();
         let round = match now.tab {
-            Tab::Library => return,
+            Tab::Library | Tab::Settings(_) => return,
             Tab::Donmai => self.browser.round(),
             Tab::Addon(id, _) => self.addon_round(id),
         };
@@ -69,8 +78,10 @@ impl App {
     }
 
     /// Shows a remembered tab, searching again if it has moved on to something else.
-    fn go_to_tab(&mut self, ctx: &egui::Context, tab: Tab, online: String) {
+    pub(crate) fn go_to_tab(&mut self, ctx: &egui::Context, tab: Tab, online: String) {
+        self.settings = false;
         match tab {
+            Tab::Settings(section) => { self.browser.on = false; self.leave_addon_tabs(); self.settings = true; self.settings_section = section; }
             Tab::Library => { self.browser.on = false; self.leave_addon_tabs(); }
             Tab::Donmai => {
                 self.open_browser(ctx);
@@ -89,6 +100,8 @@ impl App {
             i.pointer.button_pressed(PointerButton::Extra2) | i.consume_key(Modifiers::ALT, Key::ArrowRight),
         ));
         let request = self.history.request.take().or(if back { Some(true) } else if forward { Some(false) } else { None });
+        // Another tab has taken over from Settings.
+        if self.browser.on || self.addon_tab_on() { self.settings = false; }
         self.drop_old_posts();
         if let Some(back) = request {
             let h = &mut self.history;
@@ -102,10 +115,8 @@ impl App {
             self.keep_edits();
             self.browser.view = None;
             self.close_addon_views();
-            (self.folder, self.search, self.settings, self.open) = (to.folder, to.search, to.settings, None);
+            (self.folder, self.search, self.open) = (to.folder, to.search, None);
             self.go_to_tab(ctx, to.tab, to.online);
-            // Opening a tab leaves Settings, so it is set again.
-            self.settings = to.settings;
             self.filter();
             if let Some(i) = to.open.and_then(|id| self.items.iter().find(|i| i.id == id).cloned()) { self.show(i); }
             match (to.post, to.tab) {
@@ -120,7 +131,7 @@ impl App {
             return;
         }
         // Do not record every keystroke.
-        if self.typing && self.open.is_none() && !self.browser.on && !self.addon_tab_on() { return; }
+        if self.typing && self.open.is_none() && !self.browser.on && !self.addon_tab_on() && !self.settings { return; }
         let now = self.view_now();
         let h = &mut self.history;
         if now == h.current { return; }

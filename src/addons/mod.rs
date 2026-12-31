@@ -3,7 +3,7 @@
 //! - Taking a folder out of `src/addons` leaves an app that builds as usual: `build.rs` turns on a `addon_<folder>`
 //!   cfg for each folder it finds, and the only code that mentions an add-on is behind that cfg (below, and the
 //!   fields of `App` that belong to it).
-//! - The add-ons button in the title bar switches add-ons on and off. An add-on is told to `turn_on` when the app
+//! - Each add-on has a section on the Settings tab that switches it on and off. An add-on is told to `turn_on` when the app
 //!   starts with it on and when it is switched on, and to `turn_off` when it is switched off, so that it starts and
 //!   stops cleanly. Which ones are on is kept in the config file; a new add-on starts on.
 //! - To add one: make `src/addons/<name>/mod.rs`, implement `Addon`, and list it in `all()`.
@@ -22,7 +22,7 @@ pub mod pawchive;
 pub trait Addon: Sync + Send {
     fn id(&self) -> &'static str;
     fn name(&self) -> &'static str;
-    /// One sentence for the add-ons panel.
+    /// One sentence for its Settings section.
     fn about(&self) -> &'static str;
 
     /// Starts it: at start-up, and when it is switched on.
@@ -45,7 +45,9 @@ pub trait Addon: Sync + Send {
     fn end_frame(&self, _app: &mut App, _ctx: &egui::Context) {}
     /// Its tabs in the title bar, after Library and Browser.
     fn title_tabs(&self, _app: &mut App, _ctx: &egui::Context, _ui: &mut Ui) {}
-    /// Its cards on the Settings page.
+    /// Whether it cannot be used until something is set in Settings.
+    fn needs_setup(&self) -> bool { false }
+    /// Its cards in its Settings section.
     fn settings_cards(&self, _app: &mut App, _ctx: &egui::Context, _ui: &mut Ui) {}
     /// The colour it gives the "Tag model" card on the Settings page, if it saves with the model.
     fn tagger_colour(&self) -> Option<Color32> { None }
@@ -95,35 +97,20 @@ pub fn origin_icon(site: &str) -> Option<egui::ImageSource<'static>> {
     all().iter().find_map(|a| a.origin_icon(site))
 }
 
-/// Which add-ons are on, and the panel that switches them.
+/// Which add-ons are on.
 #[derive(Default)]
 pub struct Manager {
     /// Only the add-ons that were switched on or off; any other is on.
     chosen: HashMap<String, bool>,
-    /// The panel under the title bar's add-ons button is open.
-    panel: bool,
-    /// Where that button is, so that a click on it is not a click outside the panel.
-    button: Option<Rect>,
 }
 
 impl Manager {
     pub fn load(cfg: &serde_json::Value) -> Self {
         let chosen = cfg["addons"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect();
-        Manager { chosen, ..Default::default() }
+        Manager { chosen }
     }
 
     pub fn is_on(&self, id: &str) -> bool { self.chosen.get(id).copied().unwrap_or(true) }
-}
-
-/// A switch in the panel.
-fn switch(ui: &mut Ui, on: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let fill = if on { ACCENT } else { Color32::from_white_alpha(46) };
-    ui.painter().rect_filled(r, 11.0, fill);
-    let x = if on { r.right() - 11.0 } else { r.left() + 11.0 };
-    ui.painter().circle_filled(pos2(x, r.center().y), 8.0, Color32::WHITE);
-    resp
 }
 
 impl App {
@@ -181,10 +168,6 @@ impl App {
         for a in self.active_addons() { a.title_tabs(self, ctx, ui); }
     }
 
-    pub fn addon_settings(&mut self, ctx: &egui::Context, ui: &mut Ui) {
-        for a in self.active_addons() { a.settings_cards(self, ctx, ui); }
-    }
-
     /// The tab shown by an add-on, for the history.
     pub fn addon_tab_now(&self) -> Option<(history::Tab, String)> {
         self.active_addons().iter().find_map(|a| a.tab_now(self).map(|(n, online)| (history::Tab::Addon(a.id(), n), online)))
@@ -210,45 +193,5 @@ impl App {
             Some(a) => { self.browser.on = false; a.go_to_tab(self, ctx, tab, online); }
             None => { self.browser.on = false; self.leave_addon_tabs(); }
         }
-    }
-
-    /// The add-ons button of the title bar, next to Settings.
-    pub fn addons_button(&mut self, ui: &mut Ui) {
-        let resp = ui.selectable_label(self.addons.panel, egui_phosphor::regular::PUZZLE_PIECE).on_hover_text("Add-ons");
-        self.addons.button = Some(resp.rect);
-        if resp.clicked() { self.addons.panel = !self.addons.panel; }
-    }
-
-    /// The panel under that button: each add-on, what it does, and its switch.
-    pub fn addons_panel(&mut self, ctx: &egui::Context) {
-        if !self.addons.panel { return; }
-        let Some(button) = self.addons.button.filter(|_| self.reveal && self.open.is_none()) else { self.addons.panel = false; return };
-        let rows: Vec<(&'static dyn Addon, bool)> = all().iter().map(|a| (*a, self.addons.is_on(a.id()))).collect();
-        let mut toggled = None;
-        let shown = egui::Area::new(egui::Id::new("addons_panel")).order(egui::Order::Foreground).fixed_pos(button.left_bottom() + vec2(0.0, 6.0)).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).rounding(12.0).inner_margin(14.0).show(ui, |ui| {
-                ui.set_width(330.0);
-                ui.label(RichText::new("Add-ons").strong().size(16.0));
-                ui.label(RichText::new("Optional features. Switching one off stops it and hides it; its settings are kept.").color(MUTED).size(12.0));
-                ui.add_space(6.0);
-                if rows.is_empty() { ui.label(RichText::new("No add-ons are installed.").color(MUTED)); }
-                for (addon, on) in &rows {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(250.0);
-                            ui.label(RichText::new(addon.name()).strong());
-                            ui.add(egui::Label::new(RichText::new(addon.about()).color(MUTED).size(12.0)).wrap());
-                        });
-                        if switch(ui, *on).on_hover_text(if *on { "Turn off" } else { "Turn on" }).clicked() { toggled = Some((*addon, !*on)); }
-                    });
-                    ui.add_space(4.0);
-                }
-            });
-        });
-        let area = shown.response.rect;
-        // A click anywhere else closes it.
-        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !button.contains(p)));
-        if outside { self.addons.panel = false; }
-        if let Some((addon, on)) = toggled { self.set_addon(ctx, addon, on); }
     }
 }
