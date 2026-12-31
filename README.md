@@ -156,7 +156,7 @@ The userscripts in [`violentmonkey/`](violentmonkey) save into the same inbox. T
 
 <p><img src="docs/images/tabs.png" alt="Title bar tabs for Library, Pixiv, nhentai and Pawchive" width="640"></p>
 
-Open the **puzzle piece** button in the title bar to switch each add-on on or off. Switching one off removes its tabs and stops its background work. Saved pictures and settings stay. Deleting its folder in `src/addons/` removes it from the build.
+Open the **puzzle piece** button in the title bar to switch each add-on on or off. Switching one off removes its tabs and stops its background work. Saved pictures and settings stay. Deleting its folder in `src/addons/` removes it from the build. **Downloads from GitHub Releases contain no add-ons**; build from source to use them.
 
 All add-ons:
 
