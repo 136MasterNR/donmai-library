@@ -1,0 +1,32 @@
+[package]
+name = "donmai-library"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.29"
+egui_extras = { version = "0.29", features = ["file", "image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "ico"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+ureq = "2"
+base64 = "0.22"
+md5 = "0.7"
+# Checks the downloaded ffmpeg.
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
+trash = "5"
+rfd = "0.15"
+egui-phosphor = "0.7"
+arboard = "3"
+# Sound for videos. Decoding is done by ffmpeg, so rodio's own decoders are left out.
+rodio = { version = "0.19", default-features = false }
+dirs = "5"
+# Runs the tag model (ONNX) for pictures that Danbooru does not have.
+ort = "=2.0.0-rc.10"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 3
