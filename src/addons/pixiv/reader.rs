@@ -218,6 +218,11 @@ impl Reader {
         ui.painter().text(stage.center(), Align2::CENTER_CENTER, text, FontId::proportional(16.0), Color32::WHITE);
     }
 
+    /// A page's original file, if it is here.
+    pub fn bytes(&self, n: usize) -> Option<Arc<[u8]>> {
+        match self.files.as_ref()?.slots.lock().ok()?.get(n)? { Slot::Done(b) => Some(b.clone()), _ => None }
+    }
+
     /// The open page's original file, for copying: the one already here, else fetched.
     pub fn source(&self) -> Option<menu::Source> {
         let have = self.files.as_ref().and_then(|f| match f.slots.lock().ok()?.get(self.page)? { Slot::Done(b) => Some(b.clone()), _ => None });

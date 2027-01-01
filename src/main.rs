@@ -33,6 +33,7 @@ mod share;
 mod work_links;
 mod domains;
 mod tagger;
+mod translate;
 #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
 mod tagger_card;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui};
@@ -88,6 +89,7 @@ struct App {
     /// How far down the viewer's preview is lit while the full picture downloads, for this frame.
     lit: Option<f32>,
     denoise: denoise::Denoise,
+    translator: translate::Translator,
     /// The "Install Tagger" button is turned off in Settings.
     #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
     hide_install: bool,
@@ -208,6 +210,7 @@ impl App {
         domains::load(&cfg);
         let path = |k: &str, d: PathBuf| cfg[k].as_str().map(PathBuf::from).unwrap_or(d);
         let mut app = App {
+            translator: translate::Translator::new(&cfg),
             inbox: path("inbox", dirs::download_dir().unwrap_or_default().join("donmai-library/inbox")),
             lib: path("library", dirs::picture_dir().unwrap_or_default().join("donmai-library")),
             items: vec![], shown: vec![], search: String::new(), sort: 0, settings: false, settings_section: Default::default(), work_links: Default::default(),
@@ -324,6 +327,7 @@ impl App {
             }
             Err(e) => self.status = e.to_string(),
         }
+        self.translator.stale = true;
         match extras::Prefs::load(&self.lib) { Ok(p) => self.prefs = p, Err(e) => { self.prefs = Default::default(); self.status = e.to_string(); } }
         if self.open.as_ref().is_some_and(|o| !self.items.iter().any(|i| i.id == o.id)) { self.open = None; }
         self.filter();
@@ -503,6 +507,7 @@ impl eframe::App for App {
         // Every tab, shown or not, so that leaving one stops what it was fetching ahead.
         self.browser.end_frame(ctx);
         self.addon_end_frame(ctx);
+        self.translate_end_frame(ctx);
         self.perf.mark("navigation and cleanup");
         // Last, so that a message set anywhere in this frame shows at once.
         self.toast(ctx);

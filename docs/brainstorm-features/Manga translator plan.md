@@ -1,6 +1,6 @@
 # Manga translator: plan
 
-Status: proposal. Nothing here is built yet.
+Status: built, not yet compiled or run. See [What was built](#what-was-built), which takes precedence over the sections below.
 
 ## Goal
 
@@ -85,7 +85,58 @@ With neither, show the original and a short message.
 - The translation stays aligned while zooming, panning and flipping.
 - Without Koharu, a post with notes still shows them.
 
+## What was built
+
+The code is in `src/translate/`, part of the app rather than an add-on, so release builds have it.
+
+Answers to the open questions, from Koharu's source (version 0.128.0, commit `4dc9805`):
+
+1. **MCP only.** The HTTP API and headless mode are gone. While the desktop app runs it serves `http://127.0.0.1:7878/mcp`, and refuses requests with an `Origin` header.
+2. **No project per picture, but one scratch project.** No tool opens or creates a project, so the user opens an empty one. Each picture is imported, processed, exported and removed. A project holding other pages is refused.
+3. **Yes.** `detect` and `recognize` run first; `inpaint` and `translate` follow only when a block has kana.
+4. Built in.
+
+Differences from the plan above:
+
+- **Accuracy levels, target language, sound effects and local only are not in this app.** The MCP `run` tool takes no settings, so they are chosen in Koharu. The app does not write Koharu's `config.toml`.
+- The cache key is the file's MD5 plus a hash of `config.toml` without its `[agent]` table.
+- Koharu is now MIT or Apache-2.0, not GPL-3.0. None of its code is copied.
+- The add-on viewers are covered too. Pages are translated ahead in the Library, Pixiv, nhentai and Pawchive readers.
+- GIFs are treated as animations and skipped.
+
+Not done: measured GPU figures, and cleanup of cached pages for deleted pictures.
+
+To check by hand: the MCP session against a real Koharu, that `export` joins a long strip into one file, that note boxes line up (also flipped), and a build with the add-ons removed.
+
+Brainstorm for later:
+
+- A named scratch project would not be needed if Koharu gained an `open_project` or single-image tool. Worth asking upstream.
+- A Koharu tool that takes per-run settings would bring back the accuracy levels.
+- Let the user edit a line and re-run only `translate` on that block.
+
+## Helper program (replaces the MCP client)
+
+The requirement is that the app runs the model itself, on local hardware only. This supersedes the MCP answers and differences above.
+
+- `helper/` builds `donmai-translator` on Koharu's `koharu-pipeline` and renderer, pinned to one commit. No Koharu app, project or config is involved.
+- The app (`src/translate/engine.rs`) starts it on the first job, sends one JSON line per page, and kills it to stop, after three idle minutes, or when a video plays.
+- Only Koharu's local models can be named. Fast is Index-Translate 2B, Balanced 9B, Accurate Gemma 4 12B with page vision and low reasoning.
+- Accuracy, target language and sound effects are back as settings of this app.
+
+Still open:
+
+- Not compiled. The helper's build is heavy and has not been tried outside Koharu's workspace.
+- A GPU is required. Memory use and speed per level are not measured.
+- The first download shows no progress. The helper could report Koharu's `transfers()`.
+- Each page is translated alone, so names can differ between pages of one work. One project per work would keep the context.
+- Long strips are not cut into pieces, which Koharu's app does on import.
+- CI does not build or package the helper. Check model and runtime licenses first.
+
 ## Sources
+
+- Koharu pipeline example: https://github.com/koharu-rs/koharu/blob/main/crates/koharu-pipeline/examples/run.rs
+- Koharu MCP setup: https://github.com/koharu-rs/koharu/blob/main/packages/docs/agent/setup.mdx
+- Koharu MCP tools: https://github.com/koharu-rs/koharu/blob/main/crates/koharu-agent/src/tools.rs
 
 - Koharu settings: https://koharu.rs/reference/settings
 - Koharu documentation index: https://koharu.rs/llms.txt

@@ -854,6 +854,7 @@ impl App {
             ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha((if self.shot.is_some() { 80.0 } else { 225.0 } * t) as u8));
             self.viewer(ui, size, stage, t, &mut close, |app, ui, at| {
                 if let Some(frame) = v.player.as_mut().and_then(|p| p.frame(ui.ctx())) { return Some(frame); }
+                if let Some(bytes) = app.browser.kept.get(v.id) { app.translator.show(crate::translate::Pic::bytes(bytes, Some(v.id))); }
                 let (full, lit) = v.reveal.step(ui.ctx(), t >= 1.0);
                 if full.is_some() { return full; }
                 app.lit = lit;

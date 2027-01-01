@@ -180,6 +180,7 @@ impl App {
             }
             Section::Tools => {
                 card(ui, "Video (ffmpeg)", ffmpeg_setup::settings);
+                card(ui, "Manga translator", |ui| self.translate_settings(ui));
                 // One card for every add-on that uses the model, in the first one's colour.
                 #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
                 if let Some(colour) = self.active_addons().iter().find_map(|a| a.tagger_colour()) { self.tagger_card(ctx, ui, colour); }

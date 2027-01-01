@@ -77,6 +77,18 @@ flowchart LR
 - Videos and animations play silently when you rest the pointer on their tile.
 - Short, self-dismissing messages. They can be turned off.
 
+### Manga translator
+
+Off by default; turn it on under **Settings → Tools**. Japanese text in a still picture is translated as you view it, and the original is one press of `T` away. Files are never changed; finished pages are cached in the library's `translations` folder.
+
+- Runs through `donmai-translator`, a helper program built from [`helper/`](helper/README.md) on [Koharu](https://github.com/koharu-rs/koharu)'s libraries. It must sit next to the app, which starts and ends it. It needs a GPU.
+- Every model runs on your computer; no hosted service can be chosen. Download a level's model in Settings before using it; each takes several gigabytes. Problems are written to `donmai-translator.log`, which Settings can open.
+- Settings offer Fast, Balanced and Accurate, the target language, and sound effects.
+- A page with no kana is left alone. **Translate anyway** forces it.
+- If translation fails, pictures that are Danbooru posts show the post's translation notes (fetched from Danbooru).
+- Optionally translates the rest of the library in the background.
+- The models are unloaded after three minutes without work.
+
 ## Image viewer
 
 <p align="center"><img src="docs/images/viewer.jpg" alt="An online viewer with a multi-page work open and its controls numbered" width="100%"></p>
@@ -118,6 +130,7 @@ flowchart LR
 | `Home` `End` | First or last page |
 | `M` | Mute or unmute a video |
 | `D` | Denoiser on or off |
+| `T` | Translation or original |
 | `P` | Sharp pixels (pixel art) or smooth |
 | `S` | Save (online viewers) |
 

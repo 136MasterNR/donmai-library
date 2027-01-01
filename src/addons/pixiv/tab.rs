@@ -1235,7 +1235,13 @@ impl App {
             ui.painter().rect_filled(all, 0.0, Color32::from_black_alpha((if self.shot.is_some() { 80.0 } else { 225.0 } * t) as u8));
             self.viewer(ui, size, stage, t, &mut close, |app, ui, at| {
                 if let Some(frame) = v.player.as_mut().and_then(|p| p.frame(ui.ctx())) { return Some(frame); }
-                if let Some(reader) = v.reader.as_mut().filter(|r| r.page > 0) { return reader.picture(ui.ctx()); }
+                if let Some(reader) = v.reader.as_mut().filter(|r| r.page > 0) {
+                    let page = reader.position().0;
+                    if let Some(bytes) = reader.bytes(page) { app.translator.show(crate::translate::Pic::bytes(bytes, None)); }
+                    app.translator.ahead(reader.bytes(page + 1).map(|b| crate::translate::Pic::bytes(b, None)));
+                    return reader.picture(ui.ctx());
+                }
+                if let Some(bytes) = app.pixiv.kept.get(v.id) { app.translator.show(crate::translate::Pic::bytes(bytes, None)); }
                 let (full, lit) = v.reveal.step(ui.ctx(), t >= 1.0);
                 if full.is_some() { return full; }
                 app.lit = lit;

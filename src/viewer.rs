@@ -214,6 +214,8 @@ impl App {
         // A video gets a player, kept for as long as the same file stays open.
         let path = if page == 0 { image_path(&self.lib, &i) } else { self.lib.join("images").join(&pages[page - 1]) };
         let shown = path.clone();
+        let still = !player::is_video(i.s("file"));
+        let post = (page == 0).then(|| crate::translate::danbooru(i.id)).flatten();
         if !player::is_video(i.s("file")) {
             self.player = None;
         } else if !matches!(&self.player, Some((p, _)) if *p == path) {
@@ -239,6 +241,10 @@ impl App {
             let own = (page > 0).then(|| i.meta["page_sizes"][page - 1].as_array().and_then(|s| Some(vec2(s.first()?.as_f64()? as f32, s.get(1)?.as_f64()? as f32)))).flatten();
             let size = own.unwrap_or_else(|| vec2(i.n("width").max(1) as f32, i.n("height").max(1) as f32));
             self.viewer(ui, size, stage, t, &mut close, |app, ui, at| {
+                if still {
+                    app.translator.show(crate::translate::Pic::file(shown.clone(), post));
+                    app.translator.ahead(files.iter().skip(page + 1).take(2).map(|f| crate::translate::Pic::file(f.clone(), None)));
+                }
                 // The thumbnail is already loaded and stands in until the original is ready.
                 // The original is handed to the screen only after the opening motion, so that
                 // sending a large picture to the graphics card cannot make it stutter.
@@ -461,7 +467,10 @@ impl App {
         let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(stage));
         // While opening, the picture may start outside the stage (under the sidebar).
         if t >= 1.0 { clipped = clipped.tap_clip(stage); }
+        self.translator.begin();
         let texture = picture(self, ui, at);
+        // A translated page is the same shape as its original, so it follows zoom, pan and flip by itself.
+        let texture = self.translator.replace(ui.ctx()).or(texture);
         let lit = self.lit.take();
         if let Some(texture) = texture {
             // Videos and animations too, but not while growing from the tile.
@@ -486,8 +495,10 @@ impl App {
                 if lit < 1.0 { painter.rect_filled(Rect::from_min_max(pos2(at.left(), edge), at.max), 0.0, Color32::from_black_alpha((130.0 * t) as u8)); }
                 if lit > 0.0 && lit < 1.0 { painter.hline(at.x_range(), edge, Stroke::new(1.5_f32, Color32::from_white_alpha(170))); }
             }
+            if t >= 1.0 { self.translator.draw_notes(clipped.painter(), at, self.flip); }
         }
         self.denoise.hotkey(&clipped, stage);
+        if t >= 1.0 { self.translator.controls(ui, stage, !self.bare); }
     }
 
     /// The sidebar. Only the tag list scrolls.

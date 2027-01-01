@@ -714,6 +714,8 @@ impl App {
                         _ => None,
                     }
                 };
+                if let Some((_, bytes)) = v.ready(v.shown) { app.translator.show(crate::translate::Pic::bytes(bytes.clone(), None)); }
+                app.translator.ahead(v.ready(v.shown + 1).map(|(_, bytes)| crate::translate::Pic::bytes(bytes.clone(), None)));
                 // The cover stands in for the first page until it has arrived.
                 v.ready(v.shown).filter(|_| t >= 1.0).map(|(texture, _)| egui::load::SizedTexture::from_handle(texture))
                     .or_else(|| if v.shown == 0 { load(&v.uri, &v.bytes) } else { None })
