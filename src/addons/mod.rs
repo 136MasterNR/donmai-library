@@ -16,6 +16,8 @@ pub mod pixiv;
 pub mod nhentai;
 #[cfg(addon_pawchive)]
 pub mod pawchive;
+#[cfg(addon_mangadex)]
+pub mod mangadex;
 
 /// What an add-on gives the app. Everything but its name and `turn_on` / `turn_off` is optional.
 /// The hooks other than those two are only called while the add-on is on.
@@ -90,6 +92,8 @@ pub fn all() -> &'static [&'static dyn Addon] {
         all.push(&nhentai::NhentaiAddon);
         #[cfg(addon_pawchive)]
         all.push(&pawchive::PawchiveAddon);
+        #[cfg(addon_mangadex)]
+        all.push(&mangadex::MangadexAddon);
         all
     })
 }
