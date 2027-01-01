@@ -4,6 +4,7 @@
 mod engine;
 mod install;
 mod logfile;
+mod models;
 mod notes;
 
 use super::*;
@@ -11,11 +12,14 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use std::time::{Duration, Instant};
+use egui_phosphor::regular as icon;
 use engine::Settings;
 use logfile::log;
 
 /// Library pictures failing in a row before the background run gives up.
 const GIVE_UP: u32 = 3;
+/// The most pictures a viewer keeps results for in memory. Older ones come back from the cache on disk.
+const KEPT: usize = 40;
 /// How long the models stay loaded with nothing to do.
 const IDLE: Duration = Duration::from_secs(180);
 /// The levels, each with what it asks of the graphics card.
@@ -55,6 +59,8 @@ impl Pic {
 enum Outcome {
     /// Not in the cache.
     Miss,
+    /// Has Japanese text, and is not translated yet.
+    Detected,
     Image(egui::ColorImage),
     /// Done, by a background job that shows nothing.
     Cached,
@@ -66,7 +72,14 @@ enum Outcome {
 }
 
 enum State {
+    /// Looking in the cache.
     Checking,
+    /// Not yet looked at for Japanese text.
+    Undetected,
+    Detecting,
+    /// Looking for text failed. It is not tried again until the viewer is opened again.
+    Undetectable,
+    /// Has Japanese text, ready to be translated.
     Waiting,
     Working,
     Image { decoded: Option<egui::ColorImage>, texture: Option<egui::TextureHandle> },
@@ -76,7 +89,7 @@ enum State {
     Failed(String),
 }
 
-struct Entry { pic: Pic, state: State, force: bool }
+struct Entry { pic: Pic, state: State }
 
 struct Job { tag: String, cancel: Arc<AtomicBool>, background: bool }
 
@@ -90,8 +103,10 @@ pub struct Translator {
     settings: Settings,
     /// When the last job ended.
     used: Instant,
-    /// The originals are shown for now.
-    original: bool,
+    /// Translate was pressed in the open viewer: its pictures are translated as they come, until it closes.
+    on: bool,
+    /// The pictures this viewer has shown, the latest last. Their results stay in memory.
+    recent: VecDeque<String>,
     entries: HashMap<String, Entry>,
     /// The picture the viewer drew in this frame.
     now: Option<Pic>,
@@ -113,6 +128,8 @@ pub struct Translator {
     download: Option<Download>,
     /// The levels whose models were downloaded here; only these translate.
     downloaded: Vec<String>,
+    /// The level whose Uninstall was clicked once.
+    removing: Option<&'static str>,
     /// The latest failure, for Settings.
     error: Option<String>,
 }
@@ -123,8 +140,8 @@ impl Translator {
         let text = |name: &str, or: &str| cfg[name].as_str().unwrap_or(or).to_string();
         let settings = Settings { level: text("translate_level", "fast"), target: text("translate_to", "en"), sfx: cfg["translate_sfx"].as_bool().unwrap_or(false) };
         Translator { settings, used: Instant::now(), enabled: cfg["translate"].as_bool().unwrap_or(false), background: cfg["translate_library"].as_bool().unwrap_or(false),
-            original: false, entries: Default::default(), now: None, on_screen: None, ahead: vec![], video: false, job: None, send, receive,
-            backlog: Default::default(), visited: Default::default(), stale: true, paused: None, failures: 0, download: None, error: None,
+            on: false, recent: Default::default(), entries: Default::default(), now: None, on_screen: None, ahead: vec![], video: false, job: None, send, receive,
+            backlog: Default::default(), visited: Default::default(), stale: true, paused: None, failures: 0, download: None, removing: None, error: None,
             downloaded: cfg["translate_downloaded"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() }
     }
 
@@ -149,11 +166,14 @@ impl Translator {
         let tag = pic.tag.clone();
         self.on_screen = Some(tag.clone());
         self.look_up(ctx, pic);
-        let original = self.original;
+        self.recent.retain(|t| *t != tag);
+        self.recent.push_back(tag.clone());
+        if self.recent.len() > KEPT { self.recent.pop_front(); }
+        let on = self.on;
         match &mut self.entries.get_mut(&tag)?.state {
             State::Image { decoded, texture } => {
                 if let Some(img) = decoded.take() { *texture = Some(ctx.load_texture("translated", img, egui::TextureOptions::LINEAR)); }
-                texture.as_ref().filter(|_| !original).map(egui::load::SizedTexture::from_handle)
+                texture.as_ref().filter(|_| on).map(egui::load::SizedTexture::from_handle)
             }
             _ => None,
         }
@@ -161,7 +181,7 @@ impl Translator {
 
     /// Draws Danbooru's notes over the picture at `at`. `flip` is the viewer's upside-down turn.
     pub fn draw_notes(&self, painter: &egui::Painter, at: Rect, flip: bool) {
-        if self.original || !self.enabled { return; }
+        if !self.on || !self.enabled { return; }
         let Some(State::Notes(notes, size)) = self.on_screen.as_ref().and_then(|t| self.entries.get(t)).map(|e| &e.state) else { return };
         let scale = at.width() / size.x.max(1.0);
         for note in notes {
@@ -181,37 +201,42 @@ impl Translator {
         }
     }
 
-    /// The button over the viewer, and its key, T.
+    /// The button at the top of the viewer, and its key, T. It is there only for a picture that Japanese text
+    /// was found in, or that has been translated.
     pub fn controls(&mut self, ui: &mut Ui, stage: Rect, shown: bool) {
         if !self.enabled { return; }
         let Some(tag) = self.on_screen.clone() else { return };
-        let key = !ui.ctx().wants_keyboard_input() && ui.input(|x| x.key_pressed(egui::Key::T) && x.modifiers.is_none());
-        if key { self.original = !self.original; }
-        if !shown { return; }
-        let original = self.original;
+        let ready = self.downloaded.contains(&self.settings.level) && engine::missing().is_none();
+        let on = self.on;
         let Some(entry) = self.entries.get_mut(&tag) else { return };
-        let (label, tip, retry) = match &entry.state {
-            State::Checking | State::Skipped => return,
-            State::Waiting | State::Working => ("Translating…".to_string(), String::new(), None),
-            State::Image { .. } => ((if original { "Show translation" } else { "Show original" }).to_string(), "T".to_string(), None),
-            State::Notes(..) => ((if original { "Show Danbooru notes" } else { "Danbooru notes · Show original" }).to_string(), "T".to_string(), Some("Try the model")),
-            State::NoJapanese => ("No Japanese found".to_string(), String::new(), Some("Translate anyway")),
-            State::Failed(e) => ("Not translated".to_string(), e.clone(), Some("Retry")),
+        let (label, tip) = match &entry.state {
+            State::Checking | State::Undetected | State::Detecting | State::Undetectable | State::NoJapanese | State::Skipped => return,
+            State::Image { .. } | State::Notes(..) => (if on { "Show original" } else { "Translate" }, String::new()),
+            _ if !ready => return,
+            _ if !on => ("Translate", String::new()),
+            State::Waiting | State::Working => ("Translating…", "Click to stop".to_string()),
+            State::Failed(why) => ("Retry", why.clone()),
         };
-        let button = |text: &str| egui::Button::new(RichText::new(text).size(13.0).color(Color32::WHITE)).fill(Color32::from_black_alpha(200)).rounding(13.0);
-        let width = 230.0;
-        let at = Rect::from_center_size(pos2(stage.center().x, stage.top() + 56.0), vec2(width, 26.0));
-        let main = ui.put(at, button(&label));
-        let main = if tip.is_empty() { main } else { main.on_hover_text(tip) };
-        if main.clicked() { self.original = !self.original; }
-        if let Some(text) = retry {
-            if ui.put(Rect::from_center_size(at.center() + vec2(0.0, 30.0), vec2(140.0, 24.0)), button(text)).clicked() {
-                // Only a page already found to hold no Japanese is forced.
-                entry.force |= matches!(entry.state, State::NoJapanese);
-                entry.state = State::Waiting;
-                ui.ctx().request_repaint();
+        let key = !ui.ctx().wants_keyboard_input() && ui.input(|x| x.key_pressed(egui::Key::T) && x.modifiers.is_none());
+        let clicked = shown && {
+            // Top centre, the size of the Save button.
+            let at = Rect::from_center_size(pos2(stage.center().x, stage.top() + 44.0), vec2(180.0, 46.0));
+            let text = RichText::new(format!("{}  {label}", icon::TRANSLATE)).size(18.0).strong().color(Color32::BLACK);
+            let button = egui::Button::new(text).fill(Color32::WHITE).stroke(egui::Stroke::new(1.5_f32, Color32::BLACK)).rounding(23.0);
+            let button = ui.put(at, button);
+            let button = if tip.is_empty() { button } else { button.on_hover_text(tip) };
+            button.clicked()
+        };
+        if !(key || clicked) { return; }
+        match entry.state {
+            State::Failed(_) if on => entry.state = State::Waiting,
+            _ => {
+                self.on = !on;
+                // Pressing Translate on a picture that failed earlier tries it again.
+                if self.on && matches!(entry.state, State::Failed(_)) { entry.state = State::Waiting; }
             }
         }
+        ui.ctx().request_repaint();
     }
 
     fn look_up(&mut self, ctx: &egui::Context, pic: Pic) {
@@ -219,7 +244,7 @@ impl Translator {
         let (send, ctx, work) = (self.send.clone(), ctx.clone(), pic.clone());
         let limit = ctx.input(|x| x.max_texture_side) as u32;
         let settings = self.settings.clone();
-        self.entries.insert(pic.tag.clone(), Entry { pic, state: State::Checking, force: false });
+        self.entries.insert(pic.tag.clone(), Entry { pic, state: State::Checking });
         std::thread::spawn(move || {
             let outcome = match (work.read(), CACHE.lock().ok().and_then(|c| c.clone())) {
                 (Ok(bytes), Some(dir)) => cached(&dir, &key(&bytes, &settings), &bytes, false, limit),
@@ -241,6 +266,17 @@ impl Translator {
             let _ = send.send(engine::download(&level, &cancel).map_err(|e| e.text));
             ctx.request_repaint();
         });
+    }
+
+    fn uninstall(&mut self, level: &str) {
+        self.error = models::uninstall(level).err();
+        if let Some(why) = &self.error { log(why); }
+        // Even a partly removed model is not to be used.
+        self.downloaded.retain(|l| l != level);
+        if let Err(e) = save_config(serde_json::json!({ "translate_downloaded": self.downloaded })) { log(format!("could not save the settings: {e}")); }
+        self.entries.clear();
+        self.visited.clear();
+        (self.stale, self.paused, self.failures) = (true, None, 0);
     }
 
     /// Takes in a download that ended.
@@ -270,7 +306,8 @@ impl Translator {
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context, pic: Pic, force: bool, background: bool) {
+    /// `detect` only looks for Japanese text, without translating.
+    fn start(&mut self, ctx: &egui::Context, pic: Pic, detect: bool, background: bool) {
         let Some(dir) = CACHE.lock().ok().and_then(|c| c.clone()) else { return };
         let cancel = Arc::new(AtomicBool::new(false));
         self.job = Some(Job { tag: pic.tag.clone(), cancel: cancel.clone(), background });
@@ -279,15 +316,15 @@ impl Translator {
         let settings = self.settings.clone();
         let ready = self.downloaded.contains(&settings.level);
         std::thread::spawn(move || {
-            let _t = perf::time(format!("translate (background) {}", pic.tag));
-            let outcome = work(&pic, &dir, &settings, ready, force, background, limit, &cancel);
+            let _t = perf::time(format!("{} (background) {}", if detect { "detect text" } else { "translate" }, pic.tag));
+            let outcome = if detect { look_for_text(&pic, &dir, &settings, limit, &cancel) } else { work(&pic, &dir, &settings, ready, background, limit, &cancel) };
             let _ = send.send((pic.tag, true, outcome));
             ctx.request_repaint();
         });
     }
 
     /// Once a frame, after the viewers: takes in results, drops what is no longer near, starts what is next.
-    pub fn pump(&mut self, ctx: &egui::Context, lib: &Path) {
+    pub fn pump(&mut self, ctx: &egui::Context, lib: &Path, viewing: bool) {
         if let Ok(mut c) = CACHE.lock() { *c = Some(lib.join("translations")); }
         let ahead = std::mem::take(&mut self.ahead);
         self.downloads(ctx);
@@ -319,13 +356,26 @@ impl Translator {
             // A late lookup must not undo what a job has since found.
             if !job && !matches!(entry.state, State::Checking) { continue; }
             entry.state = match outcome {
-                Outcome::Miss | Outcome::Cached => State::Waiting,
+                Outcome::Miss => State::Undetected,
+                Outcome::Detected | Outcome::Cached => State::Waiting,
                 Outcome::Image(img) => State::Image { decoded: Some(img), texture: None },
                 Outcome::NoJapanese => State::NoJapanese,
                 Outcome::Skipped => State::Skipped,
                 Outcome::Notes(notes, size) => State::Notes(notes, size),
-                Outcome::Failed { text, .. } => State::Failed(text),
+                Outcome::Failed { text, .. } => match entry.state {
+                    State::Detecting => State::Undetectable,
+                    State::Working => State::Failed(text),
+                    // A background job failing says nothing about whether there is text here.
+                    _ => continue,
+                },
             };
+        }
+        // A closed viewer forgets its pictures, and the next one starts with the originals.
+        if !viewing {
+            self.on = false;
+            self.entries.clear();
+            self.recent.clear();
+            self.on_screen = None;
         }
         if !self.enabled {
             self.stop();
@@ -334,23 +384,26 @@ impl Translator {
             self.on_screen = None;
             return;
         }
-        for pic in &ahead { self.look_up(ctx, pic.clone()); }
-        // Textures are only held for what is near. Failures are remembered, so they are not retried by themselves.
+        if self.on { for pic in &ahead { self.look_up(ctx, pic.clone()); } }
+        // What the viewer has shown stays, and failures with it, so they are not retried by themselves.
         let on_screen = self.on_screen.take();
         let working = self.job.as_ref().map(|j| j.tag.clone());
         let near = |tag: &String| Some(tag) == on_screen.as_ref() || Some(tag) == working.as_ref() || ahead.iter().any(|p| &p.tag == tag);
-        let failed = |s: &State| matches!(s, State::Failed(_) | State::Notes(..));
-        // Their bytes are held too, so only so many.
-        let room = self.entries.values().filter(|e| failed(&e.state)).count() <= 40;
-        self.entries.retain(|tag, e| near(tag) || (room && failed(&e.state)));
+        let recent = &self.recent;
+        self.entries.retain(|tag, _| near(tag) || recent.contains(tag));
         // A download has the helper to itself.
         if self.job.is_some() || self.download.is_some() { return; }
-        // The picture on screen first, then the pages after it, then the library.
-        let next = on_screen.iter().chain(ahead.iter().map(|p| &p.tag)).find(|t| self.entries.get(*t).is_some_and(|e| matches!(e.state, State::Waiting))).cloned();
+        // The picture on screen first, then the pages after it, then the library. Text is looked for as soon as
+        // a picture is shown, as that decides whether it gets the button; translating waits for the button.
+        let ready = self.downloaded.contains(&self.settings.level) && engine::missing().is_none();
+        let on = self.on;
+        let wanted = |e: &Entry| match e.state { State::Undetected => ready, State::Waiting => on, _ => false };
+        let next = on_screen.iter().chain(ahead.iter().map(|p| &p.tag)).find(|t| self.entries.get(*t).is_some_and(wanted)).cloned();
         if let Some(entry) = next.and_then(|tag| self.entries.get_mut(&tag)) {
-            entry.state = State::Working;
-            let (pic, force) = (entry.pic.clone(), entry.force);
-            self.start(ctx, pic, force, false);
+            let detect = matches!(entry.state, State::Undetected);
+            entry.state = if detect { State::Detecting } else { State::Working };
+            let pic = entry.pic.clone();
+            self.start(ctx, pic, detect, false);
         } else if self.background && self.paused.is_none() && !self.video {
             if let Some(pic) = self.backlog.pop_front() {
                 self.visited.insert(pic.tag.clone());
@@ -416,6 +469,7 @@ fn cached(dir: &Path, key: &str, bytes: &[u8], background: bool, limit: u32) -> 
         if let Ok(png) = std::fs::read(page) { return decode(&png, limit); }
     }
     if dir.join(format!("{key}.none")).is_file() { return Outcome::NoJapanese; }
+    if dir.join(format!("{key}.text")).is_file() { return Outcome::Detected; }
     Outcome::Miss
 }
 
@@ -426,17 +480,35 @@ fn keep(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(part, dir.join(name))
 }
 
-fn work(pic: &Pic, dir: &Path, settings: &Settings, ready: bool, force: bool, background: bool, limit: u32, cancel: &AtomicBool) -> Outcome {
+/// Finds out whether a picture has Japanese text, and remembers the answer.
+fn look_for_text(pic: &Pic, dir: &Path, settings: &Settings, limit: u32, cancel: &AtomicBool) -> Outcome {
+    let failed = |text: String, unavailable: bool| Outcome::Failed { text, unavailable };
+    let bytes = match pic.read() { Ok(b) => b, Err(e) => return failed(e, false) };
+    let key = key(&bytes, settings);
+    match cached(dir, &key, &bytes, false, limit) {
+        Outcome::Miss => {}
+        found => return found,
+    }
+    match engine::detect(&bytes, settings, cancel) {
+        Ok(found) => {
+            let name = format!("{key}.{}", if found { "text" } else { "none" });
+            if let Err(e) = keep(dir, &name, b"") { log(format!("could not cache {name}: {e}")); }
+            if found { Outcome::Detected } else { Outcome::NoJapanese }
+        }
+        Err(e) => failed(e.text, e.unavailable),
+    }
+}
+
+fn work(pic: &Pic, dir: &Path, settings: &Settings, ready: bool, background: bool, limit: u32, cancel: &AtomicBool) -> Outcome {
     let failed = |text: String| Outcome::Failed { text, unavailable: false };
     let bytes = match pic.read() { Ok(b) => b, Err(e) => return failed(e) };
     let key = key(&bytes, settings);
     match cached(dir, &key, &bytes, background, limit) {
-        Outcome::Miss => {}
-        Outcome::NoJapanese if force => {}
+        Outcome::Miss | Outcome::Detected => {}
         found => return found,
     }
     let translated = if ready {
-        engine::translate(&bytes, settings, force, cancel)
+        engine::translate(&bytes, settings, cancel)
     } else {
         Err(engine::Error { text: "Download this level's model in Settings, under Manga translator".into(), unavailable: true })
     };
@@ -483,10 +555,13 @@ impl App {
             t.stale = false;
             let mut backlog = VecDeque::new();
             for item in &self.items {
-                if player::is_video(item.s("file")) { continue; }
-                let first = (image_path(&self.lib, item), danbooru(item.id));
-                let rest = item.pages().into_iter().map(|p| (self.lib.join("images").join(p), None));
-                for (path, post) in std::iter::once(first).chain(rest) {
+                // A work may mix videos and pictures. A Danbooru post's notes belong to its first picture.
+                let mut post = danbooru(item.id);
+                let first = image_path(&self.lib, item);
+                let rest = item.pages().into_iter().map(|p| self.lib.join("images").join(p));
+                for path in std::iter::once(first).chain(rest) {
+                    if player::is_video(&path.to_string_lossy()) { continue; }
+                    let post = post.take();
                     let pic = Pic::file(path, post);
                     if !t.visited.contains(&pic.tag) { backlog.push_back(pic); }
                 }
@@ -495,14 +570,14 @@ impl App {
         }
         t.video = playing || (t.video && viewing);
         if playing && t.job.is_none() && t.download.is_none() { engine::stop(); }
-        t.pump(ctx, &self.lib);
+        t.pump(ctx, &self.lib, viewing);
     }
 
     /// The translator's card in Settings.
     pub fn translate_settings(&mut self, ui: &mut Ui) {
         use crate::settings::toggle_row;
         let t = &mut self.translator;
-        let mut changed = toggle_row(ui, "Translate Japanese pictures", "Automatic. T in the viewer shows the original.", &mut t.enabled);
+        let mut changed = toggle_row(ui, "Translate Japanese pictures", "Pictures with Japanese text get a Translate button in the viewer. T does the same.", &mut t.enabled);
         ui.separator();
         let background = &mut t.background;
         let enabled = t.enabled;
@@ -532,16 +607,26 @@ impl App {
         install_row(ui);
         ui.separator();
         ui.label("Models");
-        let mut wanted = None;
+        let (mut wanted, mut unwanted) = (None, None);
+        // The helper's files cannot be removed from under a job.
+        let idle = t.job.is_none() && t.download.is_none() && !install::running();
         for (id, label) in LEVELS {
             let have = t.downloaded.iter().any(|l| l == id);
             ui.horizontal(|ui| {
                 let button = egui::Button::new(if have { "Download again" } else { "Download" });
                 if ui.add_enabled(t.download.is_none() && engine::missing().is_none() && !install::running(), button).clicked() { wanted = Some(id); }
+                if models::present(id) {
+                    let sure = t.removing == Some(id);
+                    let button = egui::Button::new(if sure { "Confirm uninstall" } else { "Uninstall" });
+                    if ui.add_enabled(idle, button).on_hover_text("Removes this level's model. Shared models go with the last one.").clicked() {
+                        if sure { unwanted = Some(id); } else { t.removing = Some(id); }
+                    }
+                }
                 ui.label(if have { format!("{label} · downloaded") } else { label.to_string() });
             });
         }
-        if let Some(id) = wanted { t.download(ui.ctx(), id); }
+        if let Some(id) = wanted { t.removing = None; t.download(ui.ctx(), id); }
+        if let Some(id) = unwanted { t.removing = None; t.uninstall(id); }
         if let Some(download) = &t.download {
             ui.horizontal(|ui| {
                 ui.spinner();

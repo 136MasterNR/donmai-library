@@ -142,13 +142,6 @@ struct App {
     /// The nhentai server's address.
     #[cfg(addon_nhentai)]
     nhentai_url: String,
-    #[cfg(addon_mangadex)]
-    mangadex: addons::mangadex::Mangadex,
-    /// MangaDex's domain, and the language its chapters are listed in.
-    #[cfg(addon_mangadex)]
-    mangadex_domain: String,
-    #[cfg(addon_mangadex)]
-    mangadex_language: String,
     #[cfg(addon_pawchive)]
     pawchive: addons::pawchive::Pawchive,
     /// Where Pawchive's cookies come from (a position in its `BROWSERS`), the Cookie header and User-Agent copied
@@ -256,12 +249,6 @@ impl App {
             nhentai: Default::default(),
             #[cfg(addon_nhentai)]
             nhentai_url: cfg["nhentai_url"].as_str().unwrap_or_default().to_string(),
-            #[cfg(addon_mangadex)]
-            mangadex: Default::default(),
-            #[cfg(addon_mangadex)]
-            mangadex_domain: cfg["mangadex_domain"].as_str().unwrap_or_default().to_string(),
-            #[cfg(addon_mangadex)]
-            mangadex_language: cfg["mangadex_language"].as_str().unwrap_or("en").to_string(),
             #[cfg(addon_pawchive)]
             pawchive: Default::default(),
             #[cfg(addon_pawchive)]

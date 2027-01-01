@@ -88,16 +88,20 @@ pub fn x_id(tweet: &str, index: u64) -> u64 {
 }
 pub fn is_local(id: u64) -> bool { id >= LOCAL_ID_BASE }
 
-/// The pictures after the first of a work of several, as the files that go beside the first and the fields of its record
+/// The pictures and videos after the first of a work of several, as the files that go beside the first and the fields of its record
 /// that describe them: `pages` (file names, named after `id`), `page_md5`, `page_sizes` and `page_count` (all pages).
 pub fn extra_pages(id: u64, pages: Vec<(Vec<u8>, String)>) -> Result<(Vec<(String, Vec<u8>)>, Value), String> {
     let (mut files, mut names, mut sums, mut sizes) = (vec![], vec![], vec![], vec![]);
     for (n, (bytes, ext)) in pages.into_iter().enumerate() {
         let ext = ext.to_lowercase();
-        if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp") { return Err(format!("Page {} is a .{ext} file, which the library cannot show", n + 2)); }
+        if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp4" | "webm") { return Err(format!("Page {} is a .{ext} file, which the library cannot show", n + 2)); }
         if bytes.len() as u64 > super::browser::MAX_FILE { return Err(format!("Page {} is too large", n + 2)); }
-        let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok())
-            .ok_or_else(|| format!("Page {} is not a picture", n + 2))?;
+        let (w, h) = if super::player::is_video(&format!(".{ext}")) {
+            video_dimensions(&bytes).ok_or_else(|| format!("Page {} is a video that ffmpeg could not read: ffmpeg must be beside this app or on PATH", n + 2))?
+        } else {
+            image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok())
+                .ok_or_else(|| format!("Page {} is not a picture", n + 2))?
+        };
         let name = format!("{id}_p{}.{ext}", n + 1);
         sums.push(json!(format!("{:x}", md5::compute(&bytes))));
         sizes.push(json!([w, h]));
@@ -106,6 +110,16 @@ pub fn extra_pages(id: u64, pages: Vec<(Vec<u8>, String)>) -> Result<(Vec<(Strin
     }
     let count = files.len() + 1;
     Ok((files, json!({ "pages": names, "page_md5": sums, "page_sizes": sizes, "page_count": count })))
+}
+
+/// A downloaded video's width and height.
+pub fn video_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    // Only a real video goes to ffmpeg.
+    super::player::container(bytes)?;
+    let temp = super::player::TempFile::new("mp4");
+    fs::write(temp.path(), bytes).ok()?;
+    super::player::video_size(temp.path())
+        .or_else(|| super::player::still(temp.path()).and_then(|s| image::load_from_memory(&s).ok()).map(|i| (i.width(), i.height())))
 }
 
 /// Writes the extra pictures into the inbox. Done before the first picture and its record, which complete the set.
@@ -201,7 +215,11 @@ pub fn save(lib: &Path, db: &mut Connection, i: &Item) -> Res<()> { write_json(l
 fn thumb(lib: &Path, i: &Item) {
     let second = page_thumb_path(lib, i.id);
     let _ = fs::remove_file(&second);
-    if let Some(page) = i.pages().first() { picture_thumb(&lib.join("images").join(page), &second, 240, 480); }
+    if let Some(page) = i.pages().first() {
+        let src = lib.join("images").join(page);
+        if super::player::is_video(page) { super::player::thumbnail(&src, &second); }
+        else { picture_thumb(&src, &second, 240, 480); }
+    }
     let dst = thumb_path(lib, i.id);
     for e in ["blur.jpg", "small.jpg"] { let _ = fs::remove_file(dst.with_extension(e)); }
     let src = image_path(lib, i);

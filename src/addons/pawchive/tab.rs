@@ -134,9 +134,34 @@ fn media(raw: &Value) -> Vec<Item> {
 }
 
 /// Whether Save has anything to fetch.
-fn savable(raw: &Value) -> bool { !fanbox_media(raw).is_empty() || (!pictures(raw).is_empty() && !preview_only(raw)) }
+fn savable(raw: &Value) -> bool { !fanbox_media(raw).is_empty() || !clips(raw).is_empty() || !zips(raw).is_empty() || (!pictures(raw).is_empty() && !preview_only(raw)) }
 
-/// The post's pictures alone: what is saved and copied.
+/// The addresses of the videos the viewer shows, Pawchive's own and Fanbox's.
+fn clips(raw: &Value) -> Vec<String> {
+    media(raw).into_iter().filter_map(|item| match item {
+        Item::File(f) if is_video(&f) => api::file_url(&f),
+        Item::Url(url) if is_video_url(&url) => Some(url),
+        _ => None,
+    }).collect()
+}
+
+/// A video to save, and the extension its content calls for: the viewer's copy if it downloaded one.
+fn video_file(videos: &player::Cache, url: &str, progress: &player::Progress) -> Result<(Vec<u8>, String), String> {
+    let here = match player::cached(videos, url).as_deref() { Some(player::Media::Video { path, .. }) => std::fs::read(path).ok(), _ => None };
+    let data = match here {
+        Some(data) => data,
+        None => {
+            let mut data = vec![];
+            api::fetch_to(url, &mut data, browser::MAX_FILE, progress).map_err(|e| hosts::explain(url, e))?;
+            data
+        }
+    };
+    if data.len() as u64 > browser::MAX_FILE { return Err("The video is too large".into()); }
+    let ext = match player::container(&data) { Some("mov") => "mp4", Some(_) => "webm", None => return Err("What was sent is not a video".into()) };
+    Ok((data, ext.into()))
+}
+
+/// The post's pictures alone: what is copied.
 fn pictures(raw: &Value) -> Vec<&Value> { page_list(raw).into_iter().filter(|f| !is_video(f)).collect() }
 
 /// The post's own text without its HTML, and the web addresses it links to or embeds.
@@ -681,19 +706,35 @@ fn danbooru_post(picture: &[u8]) -> Result<Option<Value>, String> {
 /// Starts the message of a failure that Pawchive's own copies may get round.
 const FANBOX: &str = "Fanbox: ";
 
-/// Saves the post. Should Fanbox fail on a picture that Pawchive has in full, Pawchive's copies are saved.
-fn save(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, files: &player::Files, videos: &player::Cache, progress: &player::Progress) -> Saving {
-    match save_from(raw, inbox, have, files, videos, progress) {
-        Saving::Failed(e) if e.starts_with(FANBOX) && pictures(raw).iter().any(|f| api::file_url(f).is_some()) => {
+/// What the viewer already knows of a zip, handed to Save.
+enum Held {
+    Ready(Arc<unpack::Archive>),
+    /// Its password was asked for and not given.
+    Locked,
+    Empty,
+}
+
+/// Zips that Save downloaded, for the viewer to take over.
+type Found = Arc<std::sync::Mutex<Vec<(String, unpack::Opened)>>>;
+
+/// Where one page of a saved post comes from.
+enum PageSource { Clip(String), Picture(usize), Packed(Arc<unpack::Archive>, usize) }
+
+/// Saves the post. Should Fanbox fail on a file while Pawchive has copies, those are saved.
+#[allow(clippy::too_many_arguments)]
+fn save(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, files: &player::Files, videos: &player::Cache, mut held: Vec<(String, Held)>, found: &Found, progress: &player::Progress) -> Saving {
+    match save_from(raw, inbox, have, files, videos, &mut held, found, progress) {
+        Saving::Failed(e) if e.starts_with(FANBOX) && (page_list(raw).iter().any(|f| api::file_url(f).is_some()) || !zips(raw).is_empty()) => {
             let mut own = raw.clone();
             own["fanbox_error"] = true.into();
-            save_from(&own, inbox, have, files, videos, progress)
+            save_from(&own, inbox, have, files, videos, &mut held, found, progress)
         }
         state => state,
     }
 }
 
-fn save_from(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, cache: &player::Files, videos: &player::Cache, progress: &player::Progress) -> Saving {
+#[allow(clippy::too_many_arguments)]
+fn save_from(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, cache: &player::Files, videos: &player::Cache, held: &mut Vec<(String, Held)>, found: &Found, progress: &player::Progress) -> Saving {
     if blocked(raw) { return Saving::Failed("This post is excluded".into()); }
     let Some((s, c, p)) = key(raw) else { return Saving::Failed("Not a Pawchive post".into()) };
     match api::creator_is_ai(&s, &c) {
@@ -709,49 +750,110 @@ fn save_from(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, cache: &
     } else {
         list.iter().filter_map(|f| Some((api::file_url(f)?, extension(f["path"].as_str()?)?))).collect()
     };
-    let clips = fanbox_videos(raw);
-    if files.is_empty() {
-        if let Some(url) = clips.first() { return save_video(raw, (&s, &c, &p), url, clips.len() - 1, inbox, have, videos, progress); }
-        return Saving::Failed(if list.is_empty() { "The post has no pictures" } else { "Pawchive has only previews of this post's pictures" }.into());
-    }
+    let clips = clips(raw);
     // Pictures with only a preview are left out.
     let mut left_out = match list.len().saturating_sub(files.len()) { n if n > 0 && !fanbox => format!("; {n} pictures with only a preview were left out"), _ => String::new() };
-    // The library keeps a video only on its own.
-    if !clips.is_empty() { left_out += "; its Fanbox videos were not saved"; }
+    // Fanbox failed and Pawchive's copies are being saved, which may lack some of its videos.
+    if raw["fanbox_error"].as_bool() == Some(true) {
+        let missing = fanbox_links(raw).iter().filter(|u| is_video_url(u)).count().saturating_sub(clips.len());
+        if missing > 0 { left_out += &format!("; {missing} Fanbox videos were not saved"); }
+    }
+
+    // What is in the zips, extracting those the viewer has not.
+    let mut packed: Vec<(Arc<unpack::Archive>, usize)> = vec![];
+    for (url, name) in zips(raw) {
+        let zip = match held.iter().find(|h| h.0 == url).map(|h| &h.1) {
+            Some(Held::Ready(zip)) => zip.clone(),
+            Some(Held::Empty) => continue,
+            Some(Held::Locked) => { left_out += &format!("; {name} needs a password and was left out"); continue; }
+            None => {
+                if unpack::has_media(&url) == Ok(false) { continue; }
+                match unpack::fetch(&url, progress) {
+                    Err(e) => return Saving::Failed(format!("{name}: {}", hosts::explain(&url, e))),
+                    Ok(unpack::Opened::Locked(locked)) => {
+                        if let Ok(mut f) = found.lock() { f.push((url, unpack::Opened::Locked(locked))); }
+                        return Saving::Failed(format!("{name} needs a password: enter it in the post's viewer, or press Retry to save without this zip"));
+                    }
+                    Ok(unpack::Opened::Ready(zip, closed)) => {
+                        if closed > 0 { left_out += &format!("; {closed} files in {name} could not be opened"); }
+                        if let Ok(mut f) = found.lock() { f.push((url.clone(), unpack::Opened::Ready(zip.clone(), closed))); }
+                        held.push((url, Held::Ready(zip.clone())));
+                        zip
+                    }
+                }
+            }
+        };
+        packed.extend((0..zip.len()).map(|n| (zip.clone(), n)));
+    }
+
+    // Videos come first, then pictures; in each, the post's own files before those in zips.
+    let (packed_videos, packed_pictures): (Vec<_>, Vec<_>) = packed.into_iter().partition(|(zip, n)| zip.is_video(*n));
+    let mut sources: Vec<PageSource> = clips.into_iter().map(PageSource::Clip).collect();
+    sources.extend(packed_videos.into_iter().map(|(zip, n)| PageSource::Packed(zip, n)));
+    let movies = sources.len();
+    sources.extend((0..files.len()).map(PageSource::Picture));
+    sources.extend(packed_pictures.into_iter().map(|(zip, n)| PageSource::Packed(zip, n)));
+    let total = sources.len();
+    if total == 0 {
+        return Saving::Failed(if list.is_empty() { "The post has no pictures or videos" } else { "Pawchive has only previews of this post's pictures" }.into());
+    }
     // Asked before anything is downloaded, rather than failing half way through a post.
-    let here = |url: &str| cache.lock().is_ok_and(|f| f.contains_key(url));
-    if let Some(e) = files.iter().filter(|f| !here(&f.0)).find_map(|f| hosts::verify(&f.0).err()) { return Saving::Failed(e); }
-    let total = files.len();
-    let get = |n: usize| -> Result<(Vec<u8>, String), String> {
-        progress.set(n as u64, total as u64);
-        // Each file reports its own bytes, which would confuse the count of pages.
-        let from = if fanbox { FANBOX } else { "" };
-        let data = picture_file(cache, &files[n].0).map_err(|e| format!("{from}Page {}: {e}", n + 1))?;
-        if fanbox && image::guess_format(&data).is_err() { return Err(format!("{from}Page {} is not a picture", n + 1)); }
-        Ok((data.to_vec(), files[n].1.clone()))
+    let here = |url: &str| cache.lock().is_ok_and(|f| f.contains_key(url)) || player::cached(videos, url).is_some();
+    let addresses = sources.iter().filter_map(|s| match s { PageSource::Clip(url) => Some(url.as_str()), PageSource::Picture(n) => Some(files[*n].0.as_str()), PageSource::Packed(..) => None });
+    if let Some(e) = addresses.filter(|url| !here(url)).find_map(|url| hosts::verify(url).err()) { return Saving::Failed(e); }
+    let linked_videos = fanbox_videos(raw);
+    let get = |at: usize, done: usize| -> Result<(Vec<u8>, String), String> {
+        progress.set(done as u64, total as u64);
+        match &sources[at] {
+            PageSource::Clip(url) => {
+                let from = if linked_videos.contains(url) { FANBOX } else { "" };
+                // A lone file shows its bytes; among several they would confuse the count of pages.
+                let quiet = player::Progress::default();
+                video_file(videos, url, if total == 1 { progress } else { &quiet }).map_err(|e| format!("{from}Page {}: {e}", at + 1))
+            }
+            PageSource::Picture(n) => {
+                let from = if fanbox { FANBOX } else { "" };
+                let data = picture_file(cache, &files[*n].0).map_err(|e| format!("{from}Page {}: {e}", at + 1))?;
+                if fanbox && image::guess_format(&data).is_err() { return Err(format!("{from}Page {} is not a picture", at + 1)); }
+                Ok((data.to_vec(), files[*n].1.clone()))
+            }
+            PageSource::Packed(zip, n) => packed_file(zip, *n).map_err(|e| format!("{}: {e}", zip.name(*n))),
+        }
     };
-    // The first picture tells whether Danbooru has the post, before the rest is fetched.
-    let mut pages = match get(0) { Ok(first) => vec![first], Err(e) => return Saving::Failed(e) };
-    let found = match danbooru_post(&pages[0].0) {
+    // The first picture, or video without any, tells whether Danbooru has the post, before the rest is fetched.
+    let key_page = if movies < total { movies } else { 0 };
+    let first = match get(key_page, 0) { Ok(first) => first, Err(e) => return Saving::Failed(e) };
+    let found_post = match danbooru_post(&first.0) {
         Ok(f) => f,
         Err(e) => return Saving::Failed(format!("Could not look it up on Danbooru: {e}")),
     };
-    let dan = match found.as_ref().map(|p| p["id"].as_u64()) {
+    let dan = match found_post.as_ref().map(|p| p["id"].as_u64()) {
         Some(None) => return Saving::Failed("Danbooru's answer had no post ID".into()),
         Some(Some(dan)) if have.contains(&dan) => return Saving::Have(dan),
         Some(dan) => dan,
         None if !tagger::ready() => return Saving::Missing("This post is not on Danbooru, and saving it needs the tag model (Settings, Tag model)".into()),
         None => None,
     };
-    for n in 1..total {
+    let mut pages = Vec::with_capacity(total);
+    for at in (0..total).filter(|&at| at != key_page) {
         if progress.cancelled() { return Saving::Failed("Cancelled".into()); }
-        match get(n) { Ok(page) => pages.push(page), Err(e) => return Saving::Failed(e) }
+        match get(at, pages.len() + 1) { Ok(page) => pages.push(page), Err(e) => return Saving::Failed(e) }
     }
+    pages.insert(key_page, first);
+    // A zip often repeats the post's own files.
+    let mut seen = HashSet::new();
+    pages.retain(|page| seen.insert(md5::compute(&page.0).0));
     progress.set(total as u64, total as u64);
-    if let (Some(post), Some(dan)) = (found.as_ref(), dan) {
+    if let (Some(post), Some(dan)) = (found_post.as_ref(), dan) {
         let first = pages.remove(0);
         let mut post = post.clone();
         post["saved_from"] = format!("{}/{s}/user/{c}/post/{p}", api::site()).into();
+        // Danbooru's size is the picture's, while the file that goes first is a video.
+        if movies > 0 && key_page > 0 {
+            let Some((width, height)) = crate::library::video_dimensions(&first.0) else { return Saving::Failed("ffmpeg could not read the video: it must be beside this app or on PATH".into()) };
+            post["image_width"] = width.into();
+            post["image_height"] = height.into();
+        }
         return match browser::download_from(&post, inbox, progress, "pawchive", Some(first), pages) {
             Ok(w) => Saving::Done(w.or_else(|| (!left_out.is_empty()).then(|| "Saved the post".to_string())).map(|w| w + &left_out), dan),
             Err(e) => Saving::Failed(e),
@@ -760,38 +862,19 @@ fn save_from(raw: &Value, inbox: &std::path::Path, have: &HashSet<u64>, cache: &
     match local::save(raw, &s, &c, &p, pages, inbox) { Ok(note) => Saving::Local(note + &left_out), Err(e) => Saving::Failed(e) }
 }
 
-/// A post whose only file to keep is a Fanbox video.
-#[allow(clippy::too_many_arguments)]
-fn save_video(raw: &Value, (s, c, p): (&str, &str, &str), url: &str, others: usize, inbox: &std::path::Path, have: &HashSet<u64>, videos: &player::Cache, progress: &player::Progress) -> Saving {
-    // The copy the viewer downloaded, if it did.
-    let here = match player::cached(videos, url).as_deref() { Some(player::Media::Video { path, .. }) => std::fs::read(path).ok(), _ => None };
-    let data = match here {
-        Some(data) => data,
-        None => {
-            let mut data = vec![];
-            if let Err(e) = api::fetch_to(url, &mut data, browser::MAX_FILE, progress) { return Saving::Failed(format!("Could not get the video from Fanbox: {e}")); }
-            data
-        }
-    };
-    if data.len() as u64 > browser::MAX_FILE { return Saving::Failed("The video is too large".into()); }
-    if player::container(&data) != Some("mov") { return Saving::Failed("Fanbox did not send an .mp4 video".into()); }
-    let found = match danbooru_post(&data) {
-        Ok(f) => f,
-        Err(e) => return Saving::Failed(format!("Could not look it up on Danbooru: {e}")),
-    };
-    let left_out = if others > 0 { format!("; {others} more videos were not saved") } else { String::new() };
-    if let Some(post) = found {
-        let Some(dan) = post["id"].as_u64() else { return Saving::Failed("Danbooru's answer had no post ID".into()) };
-        if have.contains(&dan) { return Saving::Have(dan); }
-        let mut post = post;
-        post["saved_from"] = format!("{}/{s}/user/{c}/post/{p}", api::site()).into();
-        return match browser::download_from(&post, inbox, progress, "pawchive", Some((data, "mp4".into())), vec![]) {
-            Ok(w) => Saving::Done(w.or_else(|| (!left_out.is_empty()).then(|| "Saved the post".to_string())).map(|w| w + &left_out), dan),
-            Err(e) => Saving::Failed(e),
-        };
+/// A picture or video out of a zip, and the extension its content calls for.
+fn packed_file(zip: &unpack::Archive, n: usize) -> Result<(Vec<u8>, String), String> {
+    if zip.is_video(n) {
+        let media = zip.video(n)?;
+        let player::Media::Video { ref path, .. } = media else { return Err("Not a video".into()) };
+        if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > browser::MAX_FILE { return Err("The video is too large".into()); }
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        let ext = match player::container(&data) { Some("mov") => "mp4", Some(_) => "webm", None => return Err("This is not a video".into()) };
+        return Ok((data, ext.into()));
     }
-    if !tagger::ready() { return Saving::Missing("This post is not on Danbooru, and saving it needs the tag model (Settings, Tag model)".into()); }
-    match local::save(raw, s, c, p, vec![(data, "mp4".into())], inbox) { Ok(note) => Saving::Local(note + &left_out), Err(e) => Saving::Failed(e) }
+    let data = zip.picture(n)?;
+    let ext = image::guess_format(&data).ok().and_then(|f| f.extensions_str().first()).ok_or("This is not a picture")?;
+    Ok((data, ext.to_string()))
 }
 
 type Detail = (u64, Result<Arc<Value>, String>);
@@ -1035,6 +1118,7 @@ pub struct Pawchive {
     linked: Option<HashMap<u64, u64>>,
     /// The zips looked into since the last search, by address.
     zips: HashMap<String, Zipped>,
+    found_zips: Found,
     /// Videos and picture files downloaded since the search last changed.
     media: player::Cache,
     files: player::Files,
@@ -1110,6 +1194,7 @@ impl App {
         b.asked.clear();
         b.error.clear();
         b.zips.clear();
+        b.found_zips = Default::default();
         b.media = Default::default();
         b.files = Default::default();
         b.password = Default::default();
@@ -1143,6 +1228,7 @@ impl App {
         self.pawchive.looked.clear();
         if self.pawchive.asked != words {
             self.pawchive.zips.clear();
+            self.pawchive.found_zips = Default::default();
             self.pawchive.media = Default::default();
             self.pawchive.files = Default::default();
         }
@@ -1232,9 +1318,17 @@ impl App {
         let (inbox, ctx) = (self.inbox.clone(), ctx.clone());
         let details = self.pawchive.details.get_or_insert_with(mpsc::channel).0.clone();
         let (files, videos) = (self.pawchive.files.clone(), self.pawchive.media.clone());
+        self.take_found_zips();
+        let held: Vec<(String, Held)> = self.pawchive.zips.iter().filter_map(|(url, zip)| Some((url.clone(), match zip {
+            Zipped::Ready(zip) => Held::Ready(zip.clone()),
+            Zipped::Locked(_) => Held::Locked,
+            Zipped::Empty => Held::Empty,
+            _ => return None,
+        }))).collect();
+        let found = self.pawchive.found_zips.clone();
         std::thread::spawn(move || {
             let state = match details_of(&raw) {
-                Ok(raw) => { let _ = details.send((id, Ok(raw.clone()))); save(&raw, &inbox, &have, &files, &videos, &progress) }
+                Ok(raw) => { let _ = details.send((id, Ok(raw.clone()))); save(&raw, &inbox, &have, &files, &videos, held, &found, &progress) }
                 Err(e) => Saving::Failed(e),
             };
             let _ = tx.send((id, state));
@@ -1448,8 +1542,22 @@ impl App {
         self.origin = None;
     }
 
+    /// Takes over the zips that Save downloaded, unless the viewer has got further with them.
+    fn take_found_zips(&mut self) {
+        let found = self.pawchive.found_zips.lock().map(|mut f| std::mem::take(&mut *f)).unwrap_or_default();
+        for (url, opened) in found {
+            if matches!(self.pawchive.zips.get(&url), Some(Zipped::Ready(_) | Zipped::Locked(_) | Zipped::Fetching(_))) { continue; }
+            let state = match opened {
+                unpack::Opened::Locked(locked) => Zipped::Locked(locked),
+                unpack::Opened::Ready(zip, _) => if zip.len() > 0 { Zipped::Ready(zip) } else { Zipped::Empty },
+            };
+            self.pawchive.zips.insert(url, state);
+        }
+    }
+
     /// The open post's media, from Fanbox where it links them, followed by its zips. Starts and takes in the work on the zips.
     fn pawchive_items(&mut self, ctx: &egui::Context, raw: &Value) -> Vec<Item> {
+        self.take_found_zips();
         let mut list = media(raw);
         for (url, name) in zips(raw) {
             let state = self.pawchive.zips.entry(url.clone()).or_insert_with(|| {

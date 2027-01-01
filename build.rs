@@ -26,7 +26,6 @@ fn add_ons() {
     println!("cargo:rustc-check-cfg=cfg(addon_pixiv)");
     println!("cargo:rustc-check-cfg=cfg(addon_nhentai)");
     println!("cargo:rustc-check-cfg=cfg(addon_pawchive)");
-    println!("cargo:rustc-check-cfg=cfg(addon_mangadex)");
     let Ok(dir) = std::fs::read_dir("src/addons") else { return };
     for entry in dir.flatten() {
         let path = entry.path();

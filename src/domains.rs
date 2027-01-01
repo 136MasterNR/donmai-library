@@ -7,9 +7,9 @@ use std::sync::RwLock;
 pub const NOT_FOUND: &str = "Domain not found";
 
 #[derive(Clone, Copy)]
-pub enum Site { Pixiv, Nhentai, Pawchive, Fanbox, Mangadex }
+pub enum Site { Pixiv, Nhentai, Pawchive, Fanbox }
 
-static TYPED: RwLock<[String; 5]> = RwLock::new([String::new(), String::new(), String::new(), String::new(), String::new()]);
+static TYPED: RwLock<[String; 4]> = RwLock::new([String::new(), String::new(), String::new(), String::new()]);
 
 /// A typed domain or address as a bare host name; empty for an unusable one.
 pub fn clean(text: &str) -> String {
@@ -30,7 +30,7 @@ pub fn get(site: Site) -> String { TYPED.read().map(|all| all[site as usize].clo
 
 /// Takes the addresses saved in the config file.
 pub fn load(cfg: &serde_json::Value) {
-    for (site, key) in [(Site::Pixiv, "pixiv_domain"), (Site::Nhentai, "nhentai_url"), (Site::Pawchive, "pawchive_domain"), (Site::Fanbox, "fanbox_domain"), (Site::Mangadex, "mangadex_domain")] {
+    for (site, key) in [(Site::Pixiv, "pixiv_domain"), (Site::Nhentai, "nhentai_url"), (Site::Pawchive, "pawchive_domain"), (Site::Fanbox, "fanbox_domain")] {
         set(site, cfg[key].as_str().unwrap_or_default());
     }
 }

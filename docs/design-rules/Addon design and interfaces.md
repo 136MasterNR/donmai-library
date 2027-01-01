@@ -2,6 +2,8 @@
 
 Dec 30, 2026 · @DonmaiLibrary
 
+**What it must look like and do on screen is in [Addon look and behaviour](<Addon look and behaviour.md>).** Read it before designing or building an add-on.
+
 ## Where add-ons fit
 
 An add-on connects one more online site to the library. The app keeps ownership of the window, the library and the import. The add-on brings its own tab, viewer, settings and way of saving.
@@ -123,7 +125,7 @@ Pictures Danbooru lacks get IDs starting at 2^40, so they never collide with Dan
 
 ## Features
 
-Every add-on offers search, browse, view and save. What goes beyond that depends on what its site supports.
+Every add-on offers search, browse, view and save. What goes beyond that depends on what its site supports. This section is a summary; [Addon look and behaviour](<Addon look and behaviour.md>) has the required detail.
 
 ### Common to the add-ons
 
@@ -168,6 +170,7 @@ The Save button shows progress and state: Save, percentage, Queued, Saved, Retry
 3. Add its state and settings fields to `App`, behind the same flag.
 4. Make `turn_off` drop everything it started, and leave shared downloads alone if another add-on needs them.
 5. Save only through the inbox, with a `downloaded_from` key and an unused ID range.
+6. Meet every required row of [Addon look and behaviour](<Addon look and behaviour.md>), and add the add-on to its parity table.
 
 ## Where the boundary leaks
 

@@ -141,8 +141,21 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-/// The finished page as PNG, or None for a page with no Japanese. `force` translates it all the same.
-pub fn translate(bytes: &[u8], settings: &Settings, force: bool, cancel: &AtomicBool) -> Result<Option<Vec<u8>>, Error> {
+/// The finished page as PNG, or None for a page with no Japanese.
+pub fn translate(bytes: &[u8], settings: &Settings, cancel: &AtomicBool) -> Result<Option<Vec<u8>>, Error> {
+    let (answer, dir) = page(bytes, settings, false, cancel)?;
+    if answer["translated"].as_bool() != Some(true) { return Ok(None); }
+    std::fs::read(dir.0.join("out.png")).map(Some).map_err(|e| Error::page(e.to_string()))
+}
+
+/// Whether the page has Japanese text. Nothing is translated.
+pub fn detect(bytes: &[u8], settings: &Settings, cancel: &AtomicBool) -> Result<bool, Error> {
+    let (answer, _dir) = page(bytes, settings, true, cancel)?;
+    answer["japanese"].as_bool().ok_or_else(|| Error::page("The translator did not say whether there is text"))
+}
+
+/// Runs one job on a picture. Its files last as long as the returned folder.
+fn page(bytes: &[u8], settings: &Settings, detect: bool, cancel: &AtomicBool) -> Result<(serde_json::Value, Scratch), Error> {
     use image::ImageFormat as F;
     static NUMBER: AtomicU64 = AtomicU64::new(0);
     let dir = Scratch(std::env::temp_dir().join(format!("donmai-translate-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed))));
@@ -155,11 +168,10 @@ pub fn translate(bytes: &[u8], settings: &Settings, force: bool, cancel: &Atomic
         None => image::load_from_memory(bytes).and_then(|i| i.save(&input)).map_err(|e| Error::page(e.to_string()))?,
     }
     let output = dir.0.join("out.png");
-    let job = json!({ "input": input, "output": output, "level": settings.level, "target": settings.target, "sfx": settings.sfx, "force": force });
+    let job = json!({ "input": input, "output": output, "level": settings.level, "target": settings.target, "sfx": settings.sfx, "detect": detect });
 
     let answer = ask(&job, cancel)?;
-    if answer["translated"].as_bool() != Some(true) { return Ok(None); }
-    std::fs::read(&output).map(Some).map_err(local)
+    Ok((answer, dir))
 }
 
 /// Fetches every model `level` needs, and loads each once to see that it works.
@@ -202,7 +214,10 @@ fn exchange(job: &serde_json::Value, cancel: &AtomicBool) -> Result<serde_json::
                 } else if answer["ok"].as_bool() == Some(true) {
                     return Ok(answer);
                 } else {
-                    return Err(Error::page(answer["error"].as_str().unwrap_or("The translator failed")));
+                    let why = answer["error"].as_str().unwrap_or("The translator failed");
+                    // A helper from before text detection still asks for `force`.
+                    if why.contains("missing field `force`") { return Err(Error::away("The translator is out of date. Reinstall it in Settings.")); }
+                    return Err(Error::page(why));
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) if !cancel.load(Ordering::Relaxed) && started.elapsed() < LONGEST => {}

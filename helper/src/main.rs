@@ -25,8 +25,8 @@ struct Job {
     target: String,
     /// Translate sound effects too.
     sfx: bool,
-    /// Translate a page with no kana.
-    force: bool,
+    /// Only say whether the page has Japanese text.
+    detect: bool,
 }
 
 #[tokio::main]
@@ -62,7 +62,7 @@ async fn main() {
     let mut pipeline = None;
     while let Some(line) = lines.recv().await {
         let answer = match handle(&mut pipeline, &line).await {
-            Ok(translated) => json!({ "ok": true, "translated": translated }),
+            Ok(answer) => answer,
             Err(error) => {
                 tracing::error!("job failed: {error:?}");
                 json!({ "ok": false, "error": format!("{error:#}") })
@@ -118,14 +118,14 @@ async fn download(level: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether the page was translated; a page with no kana is not, unless forced.
-async fn handle(pipeline: &mut Option<Pipeline>, line: &str) -> Result<bool> {
+/// The answer to one job. A page with no kana is not translated.
+async fn handle(pipeline: &mut Option<Pipeline>, line: &str) -> Result<Value> {
     let request: Value = serde_json::from_str(line)?;
     if let Some(level) = request["download"].as_str() {
         // Loaded models give up their memory first.
         *pipeline = None;
         download(level).await?;
-        return Ok(false);
+        return Ok(json!({ "ok": true }));
     }
     let job: Job = serde_json::from_value(request)?;
     tracing::info!("page: level {}, into {}", job.level, job.target);
@@ -158,15 +158,25 @@ async fn handle(pipeline: &mut Option<Pipeline>, line: &str) -> Result<bool> {
     let id = project.id();
     drop(project);
     let session = Arc::new(Mutex::new(session));
-    let result = translate(pipeline, &session, page, &job).await;
+    let result = if job.detect {
+        detect(pipeline, &session, page).await.map(|found| json!({ "ok": true, "japanese": found }))
+    } else {
+        translate(pipeline, &session, page, &job).await.map(|done| json!({ "ok": true, "translated": done }))
+    };
     pipeline.close(id);
     result
 }
 
-async fn translate(pipeline: &Pipeline, session: &Arc<Mutex<Session>>, page: PageId, job: &Job) -> Result<bool> {
+/// Reads the page's text, and says whether any of it is Japanese.
+async fn detect(pipeline: &Pipeline, session: &Arc<Mutex<Session>>, page: PageId) -> Result<bool> {
     tracing::info!("detecting and reading");
     run(pipeline, session, page, [Stage::Detect, Stage::Recognize]).await.context("detecting and reading")?;
-    if !job.force && !japanese(&session.lock(), page)? { return Ok(false); }
+    japanese(&session.lock(), page)
+}
+
+/// Whether the page was translated.
+async fn translate(pipeline: &Pipeline, session: &Arc<Mutex<Session>>, page: PageId, job: &Job) -> Result<bool> {
+    if !detect(pipeline, session, page).await? { return Ok(false); }
     tracing::info!("inpainting and translating");
     run(pipeline, session, page, [Stage::Inpaint, Stage::Translate]).await.context("inpainting and translating")?;
     let session = session.lock();

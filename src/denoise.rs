@@ -70,7 +70,7 @@ impl Denoise {
         let mut painter = ui.painter().clone();
         painter.multiply_opacity(seen);
         let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(15.0), Color32::WHITE);
-        let pill = Rect::from_center_size(pos2(stage.center().x, stage.top() + 56.0), galley.size() + vec2(48.0, 18.0));
+        let pill = Rect::from_center_size(pos2(stage.center().x, stage.top() + 96.0), galley.size() + vec2(48.0, 18.0));
         painter.rect_filled(pill, pill.height() / 2.0, Color32::from_black_alpha(205));
         painter.circle_filled(pos2(pill.left() + 17.0, pill.center().y), 4.0, if lit { ACCENT } else { MUTED });
         painter.galley(pos2(pill.left() + 30.0, pill.center().y - galley.size().y / 2.0), galley, Color32::WHITE);

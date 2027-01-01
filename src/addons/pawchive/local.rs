@@ -133,12 +133,14 @@ fn still_of(video: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
     Ok((still, width, height))
 }
 
-/// `pages` are the post's pictures, or one .mp4 video alone.
+/// `pages` are the post's videos (.mp4 or .webm) and then its pictures.
 pub fn save(raw: &Value, service: &str, creator: &str, post: &str, mut pages: Vec<(Vec<u8>, String)>, inbox: &Path) -> Result<String, String> {
-    let video = match pages.first() { Some((bytes, ext)) if ext == "mp4" => Some(still_of(bytes)?), _ => None };
+    let video = match pages.first() { Some((bytes, ext)) if player::is_video(&format!(".{ext}")) => Some(still_of(bytes)?), _ => None };
+    // The tag model is shown the pictures; without any, a frame of the first video.
+    let pictures: Vec<&[u8]> = pages.iter().filter(|p| !player::is_video(&format!(".{}", p.1))).map(|p| p.0.as_slice()).collect();
     let seen: Vec<&[u8]> = match &video {
-        Some((still, ..)) => vec![still.as_slice()],
-        None => tagger::quarters(pages.len()).into_iter().map(|n| pages[n].0.as_slice()).collect(),
+        Some((still, ..)) if pictures.is_empty() => vec![still.as_slice()],
+        _ => tagger::quarters(pictures.len()).into_iter().map(|n| pictures[n]).collect(),
     };
     let guess = tagger::predict_all(&seen)?;
     let ask: Vec<String> = guess.tags.iter().map(|t| t.0.clone()).collect();

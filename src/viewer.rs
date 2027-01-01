@@ -180,7 +180,9 @@ impl App {
         let pages: Vec<String> = i.pages().into_iter().map(String::from).collect();
         let count = pages.len() + 1;
         if self.lib_page.0 != i.id { (self.lib_page, self.lib_drawn) = ((i.id, 0), 0); }
-        if count > 1 {
+        // On a video, Space plays and pauses instead of turning the page.
+        let on_video = self.lib_page.1.checked_sub(1).map_or_else(|| player::is_video(i.s("file")), |n| pages.get(n).is_some_and(|p| player::is_video(p)));
+        if count > 1 && !(on_video && ctx.input(|x| x.key_pressed(egui::Key::Space))) {
             if let Some(p) = reader::page_keys(ctx, self.lib_page.1, count, self.reader_rtl) { self.lib_turn(ctx, p, count); }
         }
         let page = self.lib_page.1.min(count - 1);
@@ -200,12 +202,13 @@ impl App {
 
         // The pages beside the open one are decoded ahead. Until the open one is ready, the
         // page last drawn stays up, so that turning does not blink.
-        if player::is_video(i.s("file")) {
+        let moving = |n: usize| player::is_video(&files[n].to_string_lossy());
+        if moving(page) {
             self.lib_drawn = page;
         } else {
             self.lib_drawn = self.lib_drawn.min(count - 1);
             let near = [Some(page), Some(self.lib_drawn), (page + 1 < count).then_some(page + 1), page.checked_sub(1)];
-            let near: Vec<&PathBuf> = near.into_iter().flatten().map(|n| &files[n]).collect();
+            let near: Vec<&PathBuf> = near.into_iter().flatten().filter(|&n| !moving(n)).map(|n| &files[n]).collect();
             self.keep_originals(ctx, &near, t >= 1.0);
             if self.originals.iter().any(|o| o.path == files[page] && (o.texture.is_some() || o.failed)) { self.lib_drawn = page; }
         }
@@ -214,9 +217,10 @@ impl App {
         // A video gets a player, kept for as long as the same file stays open.
         let path = if page == 0 { image_path(&self.lib, &i) } else { self.lib.join("images").join(&pages[page - 1]) };
         let shown = path.clone();
-        let still = !player::is_video(i.s("file"));
-        let post = (page == 0).then(|| crate::translate::danbooru(i.id)).flatten();
-        if !player::is_video(i.s("file")) {
+        let still = !moving(page);
+        // A Danbooru post's notes belong to the first picture, which videos may come before.
+        let post = ((0..count).find(|&n| !moving(n)) == Some(page)).then(|| crate::translate::danbooru(i.id)).flatten();
+        if !moving(page) {
             self.player = None;
         } else if !matches!(&self.player, Some((p, _)) if *p == path) {
             let file = path.clone();
@@ -243,7 +247,7 @@ impl App {
             self.viewer(ui, size, stage, t, &mut close, |app, ui, at| {
                 if still {
                     app.translator.show(crate::translate::Pic::file(shown.clone(), post));
-                    app.translator.ahead(files.iter().skip(page + 1).take(2).map(|f| crate::translate::Pic::file(f.clone(), None)));
+                    app.translator.ahead(files.iter().skip(page + 1).filter(|f| !player::is_video(&f.to_string_lossy())).take(2).map(|f| crate::translate::Pic::file(f.clone(), None)));
                 }
                 // The thumbnail is already loaded and stands in until the original is ready.
                 // The original is handed to the screen only after the opening motion, so that
@@ -271,14 +275,16 @@ impl App {
                 let thumbs = &mut self.lib_thumbs.1;
                 to = reader::page_controls(ui, stage, 16.0, seen, on, self.lib_page.1.min(count - 1), count, &mut self.reader_rtl, &mut |ctx, n| {
                     let file = files.get(n)?.clone();
-                    thumbs.get(ctx, n, move || std::fs::read(file).ok())
+                    thumbs.get(ctx, n, move || if player::is_video(&file.to_string_lossy()) { player::still(&file) } else { std::fs::read(file).ok() })
                 }).or(to);
                 if self.reader_rtl != before {
                     if let Err(e) = save_config(serde_json::json!({ "reader_right_to_left": self.reader_rtl })) { self.status = e.to_string(); }
                 }
             }
             if let Some((_, player)) = &mut self.player {
-                let at = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - 44.0), vec2(440.0_f32.min(stage.width() - 60.0), 40.0));
+                // Above the page strip when there is one.
+                let lift = if count > 1 { 210.0 } else { 44.0 };
+                let at = Rect::from_center_size(pos2(stage.center().x, stage.bottom() - lift), vec2(440.0_f32.min(stage.width() - 60.0), 40.0));
                 player.controls(ui, at, seen, on);
             }
 

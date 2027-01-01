@@ -22,7 +22,7 @@ Commit the `Cargo.lock` that results. Put `donmai-translator.exe`, with any DLLs
 
 ## Protocol
 
-One JSON object per line in. A page job has `input`, `output`, `level`, `target`, `sfx`, `force`; a model download has only `download`, the level. One line out per job, after the prefix `donmai:`: `{"ok":true,"translated":true}` or `{"ok":false,"error":"…"}`. Before it may come any number of `{"progress":{…}}` lines, with `id`, `name`, `completed`, `total`, `finished` and `failed` of a file being downloaded.
+One JSON object per line in. A page job has `input`, `output`, `level`, `target`, `sfx`, `detect`; a model download has only `download`, the level. One line out per job, after the prefix `donmai:`: `{"ok":true,"translated":true}`, `{"ok":true,"japanese":true}` for a `detect` job, or `{"ok":false,"error":"…"}`. Before it may come any number of `{"progress":{…}}` lines, with `id`, `name`, `completed`, `total`, `finished` and `failed` of a file being downloaded.
 
 ## Log
 

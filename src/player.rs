@@ -189,7 +189,6 @@ pub fn still(src: &Path) -> Option<Vec<u8>> {
 }
 
 /// A video's width and height, as ffmpeg reports them.
-#[cfg(addon_pawchive)]
 pub fn video_size(path: &Path) -> Option<(u32, u32)> {
     let out = input(&mut ffmpeg(), path).output().ok()?;
     let text = String::from_utf8_lossy(&out.stderr);
