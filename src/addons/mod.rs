@@ -71,6 +71,8 @@ pub trait Addon: Sync + Send {
     fn library_menu(&self, ui: &mut Ui, groups: &[(&str, Vec<(String, String)>)]) -> Option<String> { self.browse_menu(ui, groups) }
     /// Opens its Browser tab and searches for `query`.
     fn browse(&self, _app: &mut App, _ctx: &egui::Context, _query: String) {}
+    /// The account name behind one of this site's artworks. Asks the site, so not for the UI thread.
+    fn work_author(&self, _id: u64) -> Option<String> { None }
     /// The icon for pictures saved from `site` (the `origin` of a record), if this add-on is that site.
     /// Asked of every add-on that is installed, on or off, because the pictures stay in the library.
     fn origin_icon(&self, _site: &str) -> Option<egui::ImageSource<'static>> { None }

@@ -30,6 +30,7 @@ mod ffmpeg_samples;
 mod ratelimit;
 mod outside;
 mod share;
+mod work_links;
 mod domains;
 mod tagger;
 #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
@@ -57,7 +58,7 @@ fn level(rating: &str) -> usize {
 struct App {
     inbox: PathBuf, lib: PathBuf,
     items: Vec<Item>, shown: Vec<usize>,
-    search: String, sort: usize, settings: bool, settings_section: settings::Section,
+    search: String, sort: usize, settings: bool, settings_section: settings::Section, work_links: std::collections::HashMap<(&'static str, u64), work_links::Lookup>,
     open: Option<Item>, zoom: f32, pan: egui::Vec2, flip: bool, origin: Option<Rect>, opened: Option<f64>, side_open: bool, new_folder: String, tags_buf: String, confirm: bool,
     job: Option<mpsc::Receiver<String>>,
     /// A message to show; `toast` takes it each frame.
@@ -209,7 +210,7 @@ impl App {
         let mut app = App {
             inbox: path("inbox", dirs::download_dir().unwrap_or_default().join("donmai-library/inbox")),
             lib: path("library", dirs::picture_dir().unwrap_or_default().join("donmai-library")),
-            items: vec![], shown: vec![], search: String::new(), sort: 0, settings: false, settings_section: Default::default(),
+            items: vec![], shown: vec![], search: String::new(), sort: 0, settings: false, settings_section: Default::default(), work_links: Default::default(),
             bare: false, bare_side: false, ui_locked: false, lib_page: (0, 0), lib_drawn: 0, lib_thumbs: (0, Default::default()), open: None, zoom: 1.0, pan: Default::default(), flip: false, origin: None, opened: None, side_open: false, new_folder: String::new(), tags_buf: String::new(), confirm: false,
             job: None, status: String::new(), toasts: Default::default(), untagged: 0, loaded: Default::default(), visible: Default::default(),
             prefs: Default::default(), folders: vec![], folder: None, typing: false, known: Default::default(), layout: Default::default(), frames: 0, place: None, reveal: false, shot: None, shot_asked: None, logs: settings::Logs::load(), seen: Default::default(), checked: std::time::Instant::now(), history: Default::default(), originals: vec![], tapped: None, player: None, preview: None, lit: None, perf: Default::default(),

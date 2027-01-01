@@ -33,6 +33,7 @@ pub struct PixivAddon;
 impl Addon for PixivAddon {
     fn id(&self) -> &'static str { "pixiv" }
     fn name(&self) -> &'static str { "Pixiv" }
+    fn work_author(&self, id: u64) -> Option<String> { api::artist_name(api::user_of_work(id, "")?.parse().ok()?, "").ok() }
     fn about(&self) -> &'static str { "Pixiv's Recommended and Browser tabs, saving artworks to the library, the manga reader and ugoira." }
 
     fn turn_on(&self, app: &mut App, ctx: &egui::Context) { lifecycle::turn_on(app, ctx) }

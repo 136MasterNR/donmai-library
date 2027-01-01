@@ -915,6 +915,7 @@ impl App {
                 ui.label(RichText::new(format!("{} × {}  ·  #{}", size.x, size.y, v.id)).color(MUTED));
                 ui.separator();
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    self.work_links_section(ui, ("dan", v.id), || crate::work_links::Work::Danbooru((*v.raw).clone()));
                     for c in CATS {
                         let key = format!("tag_string_{c}");
                         if words(&v.raw, &key).next().is_none() { continue; }
@@ -925,7 +926,9 @@ impl App {
                     }
                     ui.separator();
                     ui.label(RichText::new(format!("Posted {}", v.raw["created_at"].as_str().unwrap_or(""))).color(MUTED));
-                    link(ui, v.raw["source"].as_str().unwrap_or(""));
+                    // A web address is among the links above; other sources are only text.
+                    let source = v.raw["source"].as_str().unwrap_or("");
+                    if !source.starts_with("http") { ui.label(source); }
                 });
             }
         });

@@ -1320,6 +1320,7 @@ impl App {
                     // The artist is metadata of its own: searched by user ID, which tags cannot do.
                     if ui.button(format!("{}  Find similar", icon::IMAGES)).on_hover_text("Artworks Pixiv relates to this one").clicked() { search = Some(api::similar_word(v.id)); }
                     ui.add_space(4.0);
+                    self.work_links_section(ui, ("pixiv", v.id), || crate::work_links::Work::Pixiv { id: v.id, artist: artist_of(&v.raw) });
                     if let Some((uid, name)) = artist_of(&v.raw) {
                         ui.label(RichText::new("Artist").size(12.0).color(MUTED));
                         ui.horizontal_wrapped(|ui| {
@@ -1337,7 +1338,6 @@ impl App {
                     ui.separator();
                     if let Some(n) = v.raw["bookmarkCount"].as_u64() { ui.label(RichText::new(format!("{n} bookmarks")).color(MUTED)); }
                     ui.label(RichText::new(format!("Posted {}", v.raw["createDate"].as_str().unwrap_or(""))).color(MUTED));
-                    link(ui, &format!("https://www.{}/artworks/{}", domains::get(Site::Pixiv), v.id));
                 });
             }
         });
