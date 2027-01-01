@@ -1,0 +1,36 @@
+# The translator helper: Koharu's libraries behind a pipe. It is built by itself, not with the app, as it
+# needs LLVM, CMake, Ninja and NASM. See README.md in this folder.
+[package]
+name = "donmai-translator"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+futures = "0.3"
+image = "0.25.10"
+parking_lot = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Internal crates with no stable API, so all pinned to one commit. Move them together.
+koharu-llm = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+koharu-ml = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+koharu-pipeline = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+koharu-renderer = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+koharu-runtime = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+koharu-scene = { git = "https://github.com/koharu-rs/koharu", rev = "4dc98057d059a5c4ad4384f3005892a1ab9cf222" }
+
+[workspace]
+
+# Koharu's own patches for crates these libraries use; a dependency's patches do not carry over.
+[patch.crates-io]
+imageproc = { git = "https://github.com/mayocream/imageproc", rev = "8c64b41c0c715449b250d6c4e06516fe8310a7fa" }
+wgpu = { git = "https://github.com/mayocream/wgpu", rev = "fc73f40c628a5d8cbd150f73dda0e9a68054ce64" }
+
+[profile.release]
+strip = true

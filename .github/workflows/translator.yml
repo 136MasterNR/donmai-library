@@ -1,0 +1,111 @@
+name: Translator
+
+on:
+  push:
+    branches: [main]
+    paths: [helper/**, rust-toolchain.toml, .github/workflows/translator.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: translator
+
+jobs:
+  # A published version is not built again
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      wanted: ${{ steps.read.outputs.wanted }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' helper/Cargo.toml | head -n 1)
+          [[ -n "$version" ]]
+          found=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/translator-$version" --jq ".[] | select(.ref == \"refs/tags/translator-$version\") | .ref")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -z "$found" && "$GITHUB_REF" == refs/heads/main ]]; then echo wanted=true >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.wanted == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 350
+    env:
+      CARGO_TARGET_DIR: C:\t
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          git config --system core.longpaths true
+          choco upgrade llvm ninja nasm -y --no-progress
+          if ($LASTEXITCODE) { throw "Installing the tools failed" }
+
+      # Koharu's own lock file, at the pinned commit, unless one is committed here
+      - name: Versions
+        run: |
+          if (-not (Test-Path helper/Cargo.lock)) {
+            $rev = (Select-String -Path helper/Cargo.toml -Pattern 'rev = "([0-9a-f]{40})"' | Select-Object -First 1).Matches.Groups[1].Value
+            Invoke-WebRequest "https://raw.githubusercontent.com/koharu-rs/koharu/$rev/Cargo.lock" -OutFile helper/Cargo.lock
+          }
+
+      - name: Build
+        shell: cmd
+        working-directory: helper
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set "PATH=C:\Program Files\LLVM\bin;C:\Program Files\NASM;%PATH%"
+          cargo build --release || exit /b 1
+
+      - name: Zip
+        run: |
+          $files = @("C:\t\release\donmai-translator.exe")
+          $files += @(Get-ChildItem C:\t\release\*.dll | ForEach-Object FullName)
+          $files += "LICENSE"
+          Compress-Archive -Path $files -DestinationPath donmai-translator-windows-x64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: translator
+          path: donmai-translator-windows-x64.zip
+          if-no-files-found: error
+
+  # Apart from the build, so that no dependency's build script runs with these permissions
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: translator
+
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: donmai-translator-windows-x64.zip
+
+      # Not the latest release: that stays the app's
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          cp "$BUNDLE" donmai-translator-windows-x64.sigstore.json
+          gh release create "translator-$VERSION" donmai-translator-windows-x64.zip donmai-translator-windows-x64.sigstore.json \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Translator $VERSION" --latest=false \
+            --notes "The manga translator's helper. Donmai Library installs it from Settings."
