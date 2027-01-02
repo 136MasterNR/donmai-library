@@ -61,7 +61,7 @@ pub fn browse_menus(ui: &mut Ui, sites: &[&'static dyn addons::Addon], groups: &
 
 /// The "Find artist" entries of the add-ons in `sites`, for a tile of a site that has no "Browse" submenus of
 /// theirs. Returns the site and the search chosen.
-#[cfg(any(addon_pixiv, addon_nhentai))]
+#[cfg(any(addon_pixiv, addon_nhentai, addon_mangadex))]
 pub fn find_artist_menus(ui: &mut Ui, sites: &[&'static dyn addons::Addon], artists: &[(String, String)]) -> Option<(&'static str, String)> {
     let mut chosen = None;
     for a in sites {
@@ -71,7 +71,7 @@ pub fn find_artist_menus(ui: &mut Ui, sites: &[&'static dyn addons::Addon], arti
 }
 
 /// A Danbooru tag as other sites write names: spaces for underscores, without a trailing "(qualifier)".
-#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
 pub fn plain_name(tag: &str) -> String {
     let name = match tag.rfind("_(") { Some(n) if n > 0 && tag.ends_with(')') => &tag[..n], _ => tag };
     name.replace('_', " ")

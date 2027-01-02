@@ -29,12 +29,14 @@ pub enum Link {
     Nhentai(u64),
     /// Service, creator and post.
     Pawchive(String, String, String),
+    /// A title's UUID.
+    Mangadex(String),
 }
 
 impl Link {
     /// The add-on that opens it; None for Danbooru.
     fn site(&self) -> Option<&'static str> {
-        match self { Link::Danbooru(_) => None, Link::Pixiv(_) => Some("pixiv"), Link::Nhentai(_) => Some("nhentai"), Link::Pawchive(..) => Some("pawchive") }
+        match self { Link::Danbooru(_) => None, Link::Pixiv(_) => Some("pixiv"), Link::Nhentai(_) => Some("nhentai"), Link::Pawchive(..) => Some("pawchive"), Link::Mangadex(_) => Some("mangadex") }
     }
 
     /// The app's own form, for sharing.
@@ -44,6 +46,7 @@ impl Link {
             Link::Pixiv(id) => format!("donmai://pixiv/{id}"),
             Link::Nhentai(id) => format!("donmai://nhentai/{id}"),
             Link::Pawchive(s, c, p) => format!("donmai://pawchive/{s}/{c}/{p}"),
+            Link::Mangadex(id) => format!("donmai://mangadex/{id}"),
         }
     }
 
@@ -52,6 +55,7 @@ impl Link {
         match self {
             Link::Danbooru(id) | Link::Pixiv(id) | Link::Nhentai(id) => format!("id:{id}"),
             Link::Pawchive(s, c, p) => format!("post:{s}/{c}/{p}"),
+            Link::Mangadex(id) => format!("id:{id}"),
         }
     }
 }
@@ -65,6 +69,11 @@ fn number(text: &str) -> Option<u64> {
 fn pawchive(service: &str, creator: &str, post: &str) -> Option<Link> {
     let safe = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     [service, creator, post].into_iter().all(safe).then(|| Link::Pawchive(service.into(), creator.into(), post.into()))
+}
+
+fn mangadex(id: &str) -> Option<Link> {
+    let uuid = id.len() == 36 && id.chars().enumerate().all(|(n, c)| if matches!(n, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
+    uuid.then(|| Link::Mangadex(id.to_ascii_lowercase()))
 }
 
 /// The one post link in a text. Words around it, as in a site's share text, are passed over; a text with two
@@ -89,6 +98,7 @@ fn parse_word(word: &str) -> Option<Link> {
             ["pixiv", id] => number(id).map(Link::Pixiv),
             ["nhentai", id] => number(id).map(Link::Nhentai),
             ["pawchive", s, c, p] => pawchive(s, c, p),
+            ["mangadex", id] => mangadex(id),
             _ => None,
         };
     }
@@ -104,6 +114,7 @@ fn parse_word(word: &str) -> Option<Link> {
         (_, ["img-original" | "img-master", .., file] | ["c", _, "img-master", .., file]) => image_id(file).map(Link::Pixiv),
         (_, ["g", id, ..]) if typed(Site::Nhentai) => number(id).map(Link::Nhentai),
         (_, [s, "user", c, "post", p, ..]) if typed(Site::Pawchive) => pawchive(s, c, p),
+        (_, ["title", id, ..]) if typed(Site::Mangadex) => mangadex(id),
         _ => None,
     }
 }
@@ -158,7 +169,7 @@ pub fn copy_link_entry(ui: &mut Ui, url: &str) {
 }
 
 /// The boxes a pasted link may be taken from. In any other text field it is pasted as text.
-const SEARCH_BOXES: [&str; 6] = ["search_box", "browser_search", "pixiv_search", "nhentai_search", "pawchive_search", "pawchive_artist_search"];
+const SEARCH_BOXES: [&str; 7] = ["search_box", "browser_search", "pixiv_search", "nhentai_search", "pawchive_search", "pawchive_artist_search", "mangadex_search"];
 
 impl App {
     /// Copies the app link of a post, for the viewer's Share button.
@@ -200,7 +211,7 @@ impl App {
                 return;
             }
             // These sites have no ratings, so their posts show only at Explicit.
-            if id != "pixiv" && self.max_rating < 3 {
+            if !matches!(id, "pixiv" | "mangadex") && self.max_rating < 3 {
                 self.status = format!("{} posts show only when the rating limit is Explicit", addon.name());
                 return;
             }

@@ -7,6 +7,7 @@ const KEPT: usize = 12;
 pub struct Recent {
     pub browser: Vec<String>, pub pixiv: Vec<String>, #[cfg(addon_nhentai)] pub nhentai: Vec<String>,
     #[cfg(addon_pawchive)] pub pawchive: Vec<String>,
+    #[cfg(addon_mangadex)] pub mangadex: Vec<String>,
     /// English names of the tags in the Pixiv searches, kept with them so they need no looking up again.
     pub pixiv_english: std::collections::HashMap<String, String>,
     pub pictures: Pictures,
@@ -20,7 +21,7 @@ impl Recent {
         let list = |key: &str| cfg[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
         let pixiv_english = cfg["recent_pixiv_english"].as_object().into_iter().flatten()
             .filter_map(|(tag, name)| Some((tag.clone(), name.as_str()?.to_string()))).collect();
-        Recent { browser: list("recent_browser"), pixiv: list("recent_pixiv"), #[cfg(addon_nhentai)] nhentai: list("recent_nhentai"), #[cfg(addon_pawchive)] pawchive: list("recent_pawchive").into_iter().filter(|q: &String| q != "latest" && q != "favorites:").collect(), pixiv_english, pictures: Pictures::load() }
+        Recent { browser: list("recent_browser"), pixiv: list("recent_pixiv"), #[cfg(addon_nhentai)] nhentai: list("recent_nhentai"), #[cfg(addon_pawchive)] pawchive: list("recent_pawchive").into_iter().filter(|q: &String| q != "latest" && q != "favorites:").collect(), #[cfg(addon_mangadex)] mangadex: list("recent_mangadex"), pixiv_english, pictures: Pictures::load() }
     }
 
     /// Puts a search at the front of the Pixiv list or the Danbooru one, and keeps it for next time.
@@ -44,6 +45,28 @@ impl Recent {
     pub fn clear(&mut self, pixiv: bool) {
         if pixiv { self.pixiv.clear() } else { self.browser.clear() }
         self.save(pixiv);
+    }
+
+    #[cfg(addon_mangadex)]
+    pub fn add_mangadex(&mut self, query: &str) {
+        let query = phrase::tidy(query);
+        if query.is_empty() || self.mangadex.first() == Some(&query) { return; }
+        self.mangadex.retain(|x| *x != query);
+        self.mangadex.insert(0, query);
+        self.mangadex.truncate(KEPT);
+        self.save_mangadex();
+    }
+
+    #[cfg(addon_mangadex)]
+    pub fn forget_mangadex(&mut self, query: &str) { self.mangadex.retain(|x| x != query); self.save_mangadex(); }
+
+    #[cfg(addon_mangadex)]
+    pub fn clear_mangadex(&mut self) { self.mangadex.clear(); self.save_mangadex(); }
+
+    #[cfg(addon_mangadex)]
+    fn save_mangadex(&self) {
+        self.prune();
+        let _ = save_config(serde_json::json!({ "recent_mangadex": self.mangadex }));
     }
 
     #[cfg(addon_nhentai)]
@@ -97,6 +120,8 @@ impl Recent {
         listed.extend(self.nhentai.iter().map(|q| key("nh", q)));
         #[cfg(addon_pawchive)]
         listed.extend(self.pawchive.iter().map(|q| key("paw", q)));
+        #[cfg(addon_mangadex)]
+        listed.extend(self.mangadex.iter().map(|q| key("md", q)));
         self.pictures.prune(&listed);
     }
 

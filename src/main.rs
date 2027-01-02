@@ -34,7 +34,7 @@ mod work_links;
 mod domains;
 mod tagger;
 mod translate;
-#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
 mod tagger_card;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Ui};
 use library::*;
@@ -91,10 +91,10 @@ struct App {
     denoise: denoise::Denoise,
     translator: translate::Translator,
     /// The "Install Tagger" button is turned off in Settings.
-    #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+    #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
     hide_install: bool,
     /// When "Install Tagger" was pressed, while its Settings card is flashing.
-    #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+    #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
     flash_tagger: Option<f64>,
     recent: recent::Recent,
     /// Which add-ons are on, and their panel in the title bar.
@@ -142,6 +142,11 @@ struct App {
     /// The nhentai server's address.
     #[cfg(addon_nhentai)]
     nhentai_url: String,
+    #[cfg(addon_mangadex)]
+    mangadex: addons::mangadex::Mangadex,
+    /// The MangaDex domain, as typed.
+    #[cfg(addon_mangadex)]
+    mangadex_domain: String,
     #[cfg(addon_pawchive)]
     pawchive: addons::pawchive::Pawchive,
     /// Where Pawchive's cookies come from (a position in its `BROWSERS`), the Cookie header and User-Agent copied
@@ -218,9 +223,9 @@ impl App {
             job: None, status: String::new(), toasts: Default::default(), untagged: 0, loaded: Default::default(), visible: Default::default(),
             prefs: Default::default(), folders: vec![], folder: None, typing: false, known: Default::default(), layout: Default::default(), frames: 0, place: None, reveal: false, shot: None, shot_asked: None, logs: settings::Logs::load(), seen: Default::default(), checked: std::time::Instant::now(), history: Default::default(), originals: vec![], tapped: None, player: None, preview: None, lit: None, perf: Default::default(),
             denoise: denoise::Denoise::new(cfg["denoise"].as_bool().unwrap_or(false), cfg["sharp_pixels"].as_bool().unwrap_or(true), cfg["anti_aliasing"].as_bool().unwrap_or(true)),
-            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
             hide_install: cfg["hide_install_tagger"].as_bool().unwrap_or(false),
-            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
             flash_tagger: None,
             recent: recent::Recent::load(&cfg),
             addons: addons::Manager::load(&cfg),
@@ -249,6 +254,10 @@ impl App {
             nhentai: Default::default(),
             #[cfg(addon_nhentai)]
             nhentai_url: cfg["nhentai_url"].as_str().unwrap_or_default().to_string(),
+            #[cfg(addon_mangadex)]
+            mangadex: Default::default(),
+            #[cfg(addon_mangadex)]
+            mangadex_domain: cfg["mangadex_domain"].as_str().unwrap_or_default().to_string(),
             #[cfg(addon_pawchive)]
             pawchive: Default::default(),
             #[cfg(addon_pawchive)]

@@ -35,7 +35,8 @@ impl Addon for PawchiveAddon {
         app.pawchive = Default::default();
         let pixiv = cfg!(addon_pixiv) && app.addons.is_on("pixiv");
         let nhentai = cfg!(addon_nhentai) && app.addons.is_on("nhentai");
-        if !pixiv && !nhentai {
+        let mangadex = cfg!(addon_mangadex) && app.addons.is_on("mangadex");
+        if !pixiv && !nhentai && !mangadex {
             app.flash_tagger = None;
             if let tagger::Fetch::Busy(progress) = tagger::fetch_state() { progress.cancel(); }
         }

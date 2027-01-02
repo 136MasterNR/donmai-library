@@ -198,7 +198,14 @@ impl App {
         let all = ctx.screen_rect(); // covers the title bar too
         let slide = ctx.animate_bool_with_time(egui::Id::new("side"), self.side_open, 0.22) * SIDE;
         let edge = all.right() - slide;
-        let stage = Rect::from_min_max(all.min, pos2(edge, all.bottom()));
+        // A title saved by chapter has its panel on the left.
+        #[cfg(addon_mangadex)]
+        let (left, jump, changed_pages) = self.mangadex_shelf(ctx, &i, self.lib_page.1.min(count - 1));
+        #[cfg(not(addon_mangadex))]
+        let (left, jump, changed_pages) = (0.0, None::<usize>, false);
+        if let Some(p) = jump { self.lib_turn(ctx, p, count); }
+        close |= changed_pages;
+        let stage = Rect::from_min_max(pos2(all.left() + left, all.top()), pos2(edge, all.bottom()));
 
         // The pages beside the open one are decoded ahead. Until the open one is ready, the
         // page last drawn stays up, so that turning does not blink.
@@ -315,21 +322,28 @@ impl App {
     /// The sidebar's handle: a straight line with an arrow in the middle. While the picture
     /// is bare it slides off the edge. Returns how far the controls laid over
     /// the picture are showing, from 0 to 1, and whether they can be used.
-    pub fn side_handle(&mut self, ui: &mut Ui, all: Rect, edge: f32) -> (f32, bool) {
+    pub fn side_handle(&mut self, ui: &mut Ui, all: Rect, edge: f32) -> (f32, bool) { self.handle_at(ui, all, edge, false) }
+
+    /// The same handle for a panel on the left, whose right edge is `edge`. It opens and closes both sides.
+    #[cfg(addon_mangadex)]
+    pub fn left_side_handle(&mut self, ui: &mut Ui, all: Rect, edge: f32) { self.handle_at(ui, all, edge, true); }
+
+    fn handle_at(&mut self, ui: &mut Ui, all: Rect, edge: f32, left: bool) -> (f32, bool) {
         // Everything laid over the picture goes while it is bare: the handle, and the buttons that follow `seen`.
         let on = !self.bare;
         let seen = ui.ctx().animate_bool_with_time(egui::Id::new("viewer_controls"), on, 0.2);
         if seen > 0.0 {
-            let bar = Rect::from_min_max(pos2(edge - HANDLE, all.top()), pos2(edge, all.bottom()));
+            let from = if left { edge } else { edge - HANDLE };
+            let bar = Rect::from_min_max(pos2(from, all.top()), pos2(from + HANDLE, all.bottom()));
             // Only listens while wanted, so a fading handle never takes a drag.
-            let resp = on.then(|| ui.interact(bar, ui.id().with("handle"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand));
+            let resp = on.then(|| ui.interact(bar, ui.id().with(("handle", left)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand));
             let ink = Color32::from_white_alpha(if resp.as_ref().is_some_and(|r| r.hovered()) { 210 } else { 80 });
             let mut painter = ui.painter().clone();
             painter.multiply_opacity(seen);
-            let bar = bar.translate(vec2(HANDLE * (1.0 - seen), 0.0));
+            let bar = bar.translate(vec2(HANDLE * (1.0 - seen) * if left { -1.0 } else { 1.0 }, 0.0));
             painter.vline(bar.center().x, bar.y_range().shrink(16.0), Stroke::new(1.0_f32, ink));
             painter.circle(bar.center(), 12.0, PANEL, Stroke::new(1.0_f32, ink));
-            let arrow = if self.side_open { icon::CARET_RIGHT } else { icon::CARET_LEFT };
+            let arrow = if self.side_open != left { icon::CARET_RIGHT } else { icon::CARET_LEFT };
             painter.text(bar.center(), Align2::CENTER_CENTER, arrow, FontId::proportional(14.0), Color32::WHITE);
             if resp.is_some_and(|r| r.clicked()) {
                 self.side_open = !self.side_open;

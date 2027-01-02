@@ -33,12 +33,12 @@ pub fn keep(cache: &Cache, key: String, fetch: impl FnOnce() -> Result<Media, St
 
 /// Online picture files already downloaded, kept for one search, by address. Like `Cache`, a new search
 /// swaps in an empty one.
-#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
 pub type Files = Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<[u8]>>>>;
 
 /// The file kept under `key`, else what `fetch` brings. Only pictures are kept, so that a failure or an
 /// error page is asked for again.
-#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+#[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
 pub fn file(files: &Files, key: &str, fetch: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Arc<[u8]>, String> {
     if let Some(bytes) = files.lock().ok().and_then(|f| f.get(key).cloned()) { return Ok(bytes); }
     let bytes: Arc<[u8]> = fetch()?.into();
@@ -65,7 +65,7 @@ impl Progress {
     }
 
     /// Shows progress counted in something other than the bytes of one file, such as pages.
-    #[cfg(any(addon_nhentai, addon_pawchive))]
+    #[cfg(any(addon_nhentai, addon_pawchive, addon_mangadex))]
     pub fn set(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);

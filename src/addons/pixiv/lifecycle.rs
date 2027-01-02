@@ -26,7 +26,8 @@ pub fn turn_off(app: &mut App, _ctx: &egui::Context) {
     app.pixiv_other = Default::default();
     app.flash_tagger = None;
     // The nhentai and Pawchive add-ons use the tag model too.
-    let others = (cfg!(addon_nhentai) && app.addons.is_on("nhentai")) || (cfg!(addon_pawchive) && app.addons.is_on("pawchive"));
+    let others = (cfg!(addon_nhentai) && app.addons.is_on("nhentai")) || (cfg!(addon_pawchive) && app.addons.is_on("pawchive"))
+            || (cfg!(addon_mangadex) && app.addons.is_on("mangadex"));
     // A tag model download is cancelled; the part that was fetched is not used.
     if let tagger::Fetch::Busy(progress) = tagger::fetch_state() { if !others { progress.cancel(); } }
     api::set_chrome_agent("");

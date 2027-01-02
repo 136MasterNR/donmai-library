@@ -41,7 +41,8 @@ impl Addon for NhentaiAddon {
         app.nhentai = Default::default();
         let pixiv = cfg!(addon_pixiv) && app.addons.is_on("pixiv");
         let pawchive = cfg!(addon_pawchive) && app.addons.is_on("pawchive");
-        if !pixiv && !pawchive {
+        let mangadex = cfg!(addon_mangadex) && app.addons.is_on("mangadex");
+        if !pixiv && !pawchive && !mangadex {
             app.flash_tagger = None;
             if let tagger::Fetch::Busy(progress) = tagger::fetch_state() { progress.cancel(); }
         }

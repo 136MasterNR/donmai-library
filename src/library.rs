@@ -388,6 +388,13 @@ pub fn scan(inbox: &Path, lib: &Path, rebuild: bool) -> String {
                 Err(e) => bad.push(format!("{}: {e}", p.file_name().unwrap_or_default().to_string_lossy())),
             }
         }
+        // Titles saved by chapter wait in their own folders, and have their own importer.
+        #[cfg(addon_mangadex)]
+        if !rebuild {
+            let (taken, failed) = super::addons::mangadex::import(inbox, lib);
+            ok += taken;
+            bad.extend(failed);
+        }
         // Make any thumbnails that are missing, including after an update.
         for i in load(&db)? {
             let second = i.pages().first().is_some_and(|p| lib.join("images").join(p).exists()) && !page_thumb_path(lib, i.id).exists();

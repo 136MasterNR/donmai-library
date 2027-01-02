@@ -87,7 +87,7 @@ impl App {
     pub fn settings_page(&mut self, ctx: &egui::Context) {
         if ctx.input(|x| x.key_pressed(egui::Key::Escape)) { self.leave_settings(ctx); }
         // "Install Tagger" asks for the tag model's card.
-        #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+        #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
         if self.flash_tagger.is_some() { self.settings_section = Section::Tools; }
         let section = self.settings_section;
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -164,7 +164,7 @@ impl App {
         if resp.clicked() {
             self.settings_section = section;
             // A flashing tag model card would otherwise bring Tools straight back.
-            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+            #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
             { self.flash_tagger = None; }
         }
     }
@@ -182,7 +182,7 @@ impl App {
                 card(ui, "Video (ffmpeg)", ffmpeg_setup::settings);
                 card(ui, "Manga translator", |ui| self.translate_settings(ui));
                 // One card for every add-on that uses the model, in the first one's colour.
-                #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive))]
+                #[cfg(any(addon_pixiv, addon_nhentai, addon_pawchive, addon_mangadex))]
                 if let Some(colour) = self.active_addons().iter().find_map(|a| a.tagger_colour()) { self.tagger_card(ctx, ui, colour); }
             }
             Section::Data => {

@@ -30,7 +30,7 @@ impl ImageLoader for Thumbs {
         let ours = [".hd.jpg", ".small.jpg", ".blur.jpg"].iter().any(|e| uri.ends_with(e));
         let path = uri.strip_prefix("file://").filter(|_| ours);
         // And the still pictures the Browser tabs hold in memory. GIFs stay with egui, which animates them.
-        let memory = (uri.starts_with("bytes://pixiv/") || uri.starts_with("bytes://danbooru/") || uri.starts_with("bytes://nhentai/") || uri.starts_with("bytes://pawchive/"))
+        let memory = (uri.starts_with("bytes://pixiv/") || uri.starts_with("bytes://danbooru/") || uri.starts_with("bytes://nhentai/") || uri.starts_with("bytes://pawchive/") || uri.starts_with("bytes://mangadex/"))
             && [".jpg", ".jpeg", ".png", ".webp"].iter().any(|e| uri.ends_with(e));
         if path.is_none() && !memory { return Err(LoadError::NotSupported) }
         let Ok(mut cache) = self.cache.lock() else { return Err(LoadError::NotSupported) };
