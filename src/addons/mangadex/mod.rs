@@ -73,7 +73,16 @@ impl Addon for MangadexAddon {
         crate::settings::card(ui, "MangaDex", |ui| {
             ui.label("Domain");
             let changed = ui.add(egui::TextEdit::singleline(&mut app.mangadex_domain).desired_width(320.0)).changed();
-            ui.label(RichText::new("Sign in on the site in Firefox. The app only reads that session.").color(MUTED));
+            ui.label(RichText::new("Sign in on the site in your browser. The app only reads that session, and remembers a sign-in for 30 days.").color(MUTED));
+            ui.horizontal(|ui| {
+                ui.label("Browser");
+                for (k, name) in auth::BROWSERS.iter().enumerate() {
+                    if ui.selectable_label(app.mangadex_browser == k, *name).clicked() {
+                        app.mangadex_browser = k;
+                        if let Err(e) = save_config(serde_json::json!({ "mangadex_browser": k })) { app.status = e.to_string(); }
+                    }
+                }
+            });
             if app.mangadex_domain.trim().is_empty() { ui.label(RichText::new(crate::domains::NOT_FOUND).color(Color32::LIGHT_RED)); }
             if changed {
                 // What is on the tab came from the old domain.

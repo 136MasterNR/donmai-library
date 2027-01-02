@@ -12,7 +12,7 @@ const STATUS: [(&str, &str); 5] = [("Any status", ""), ("Ongoing", "ongoing"), (
 const ORIGINAL: [(&str, &str); 4] = [("Any origin", ""), ("Japanese", "ja"), ("Korean", "ko"), ("Chinese", "zh")];
 const DEMOGRAPHIC: [(&str, &str); 5] = [("Any audience", ""), ("Shounen", "shounen"), ("Shoujo", "shoujo"), ("Seinen", "seinen"), ("Josei", "josei")];
 
-/// One success is enough for the app run.
+/// One success is enough for the app run; `auth::remember` carries it to later ones.
 static SIGNED_IN: AtomicBool = AtomicBool::new(false);
 
 pub fn brand() -> chrome::Brand { chrome::Brand { colour: super::ORANGE, icon: logo() } }
@@ -143,6 +143,8 @@ pub struct Mangadex {
     sign_error: String,
     /// When the sign-in is next looked for, in the frame's time.
     sign_next: f64,
+    /// Whether the remembered sign-in has been looked up.
+    recalled: bool,
     /// Progress and saved chapters per title, so that tiles do not read the database every frame.
     known: HashMap<String, (Value, HashSet<String>)>,
     /// A chapter has reached the inbox and waits for a scan; then for the scan to end.
@@ -260,7 +262,7 @@ impl App {
         let m = &mut self.mangadex;
         if let Some(answer) = m.signing.as_ref().and_then(|r| r.try_recv().ok()) {
             m.signing = None;
-            match answer { Ok(()) => { SIGNED_IN.store(true, Ordering::Relaxed); ctx.request_repaint(); } Err(e) => (m.sign_error, m.sign_next) = (e, ctx.input(|i| i.time) + 3.0) }
+            match answer { Ok(()) => { SIGNED_IN.store(true, Ordering::Relaxed); if let Err(e) = auth::remember() { self.status = e.to_string(); } ctx.request_repaint(); } Err(e) => (m.sign_error, m.sign_next) = (e, ctx.input(|i| i.time) + 3.0) }
         }
         let mut try_now = m.signing.is_none() && ctx.input(|i| i.time) >= m.sign_next && !SIGNED_IN.load(Ordering::Relaxed);
         // Looked for again by itself, so that reloading the site is enough.
@@ -270,16 +272,18 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(egui_phosphor::regular::SIGN_IN).size(64.0).color(MUTED));
                 ui.label(RichText::new("Sign in on MangaDex").size(28.0).strong());
-                ui.label(RichText::new(if m.sign_error.is_empty() { "Sign in on the site in Firefox." } else { &m.sign_error }).size(16.0).color(MUTED));
+                ui.label(RichText::new(if m.sign_error.is_empty() { "Sign in on the site in your browser." } else { &m.sign_error }).size(16.0).color(MUTED));
                 ui.add_space(8.0);
                 if m.signing.is_some() { ui.spinner(); }
+                if ui.button("Open MangaDex").clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(api::site())); }
                 if ui.add_enabled(m.signing.is_none(), egui::Button::new("Retry")).clicked() { try_now = true; }
             });
         });
         if try_now {
+            let browser = self.mangadex_browser;
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
-            std::thread::spawn(move || { let _ = tx.send(auth::sign_in()); ctx.request_repaint(); });
+            std::thread::spawn(move || { let _ = tx.send(auth::sign_in(browser)); ctx.request_repaint(); });
             m.signing = Some(rx);
         }
     }
@@ -412,6 +416,10 @@ impl App {
         if api::site().is_empty() {
             if crate::settings::no_domain(ctx) { (self.settings, self.browser.on, self.mangadex.on) = (true, false, false); self.settings_section = crate::settings::Section::Addon("mangadex"); }
             return;
+        }
+        if !self.mangadex.recalled {
+            self.mangadex.recalled = true;
+            if auth::remembered() { SIGNED_IN.store(true, Ordering::Relaxed); }
         }
         if !SIGNED_IN.load(Ordering::Relaxed) { self.mangadex_sign_in(ctx); return; }
         if self.mangadex.tags.is_empty() && self.mangadex.tags_rx.is_none() && self.mangadex.round == 0 {

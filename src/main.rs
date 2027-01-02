@@ -147,6 +147,9 @@ struct App {
     /// The MangaDex domain, as typed.
     #[cfg(addon_mangadex)]
     mangadex_domain: String,
+    /// Where the MangaDex sign-in is read from (a position in its `BROWSERS`).
+    #[cfg(addon_mangadex)]
+    mangadex_browser: usize,
     #[cfg(addon_pawchive)]
     pawchive: addons::pawchive::Pawchive,
     /// Where Pawchive's cookies come from (a position in its `BROWSERS`), the Cookie header and User-Agent copied
@@ -258,6 +261,8 @@ impl App {
             mangadex: Default::default(),
             #[cfg(addon_mangadex)]
             mangadex_domain: cfg["mangadex_domain"].as_str().unwrap_or_default().to_string(),
+            #[cfg(addon_mangadex)]
+            mangadex_browser: cfg["mangadex_browser"].as_u64().unwrap_or(0).min(2) as usize,
             #[cfg(addon_pawchive)]
             pawchive: Default::default(),
             #[cfg(addon_pawchive)]

@@ -1,11 +1,35 @@
-//! The signed-in MangaDex session, read from Firefox's localStorage. Read only: the refresh token is never used,
-//! nothing is written to the browser, and the token is never saved or logged. Chromium is not read yet.
+//! The signed-in MangaDex session, read from the localStorage of Firefox or a Chromium browser. Read only: the
+//! refresh token is never used, nothing is written to the browser, and the token is never saved or logged.
+//! Only the date of the last sign-in is kept.
 use crate::{domains::{self, Site}};
 use rusqlite::Connection;
-use std::{path::{Path, PathBuf}, sync::Mutex};
+use std::{path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 use super::api;
 
-fn profiles() -> Vec<PathBuf> {
+/// The choices of where the sign-in comes from; the setting is a position in this list.
+pub const BROWSERS: [&str; 3] = ["Auto", "Firefox", "Chrome, Edge or Brave"];
+const FIREFOX: usize = 1;
+const CHROMIUM: usize = 2;
+
+/// A sign-in is trusted for this long without reading the browser again.
+const REMEMBER: u64 = 30 * 24 * 60 * 60;
+
+fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
+
+/// Whether the current domain passed the check recently enough.
+pub fn remembered() -> bool {
+    let config: serde_json::Value = std::fs::read(crate::config()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let last = &config["mangadex_sign_in"];
+    last["domain"].as_str() == Some(domains::get(Site::Mangadex).as_str())
+        && last["at"].as_u64().is_some_and(|at| now().checked_sub(at).is_some_and(|age| age < REMEMBER))
+}
+
+/// Keeps the date of a sign-in, never the token. Called from the UI thread, as other settings are saved there.
+pub fn remember() -> std::io::Result<()> {
+    crate::save_config(serde_json::json!({ "mangadex_sign_in": { "domain": domains::get(Site::Mangadex), "at": now() } }))
+}
+
+fn firefox_profiles() -> Vec<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     let roots = [dirs::config_dir().unwrap_or_default().join("Mozilla/Firefox/Profiles"), dirs::config_dir().unwrap_or_default().join("Firefox/Profiles"), home.join(".mozilla/firefox"),
         home.join("snap/firefox/common/.mozilla/firefox")];
@@ -52,9 +76,50 @@ fn unsnappy(data: &[u8]) -> Option<Vec<u8>> {
     (out.len() == size).then_some(out)
 }
 
+/// The `Local Storage` database of every profile of the Chromium browsers.
+fn chromium_stores() -> Vec<PathBuf> {
+    // Windows keeps them under local data with a `User Data` folder; Linux and macOS under config.
+    let local = dirs::data_local_dir().unwrap_or_default();
+    let config = dirs::config_dir().unwrap_or_default();
+    let mut roots: Vec<PathBuf> = ["Google/Chrome", "Microsoft/Edge", "BraveSoftware/Brave-Browser", "Chromium"]
+        .iter().map(|b| local.join(b).join("User Data")).collect();
+    roots.extend(["google-chrome", "microsoft-edge", "BraveSoftware/Brave-Browser", "chromium", "Google/Chrome", "Microsoft Edge"].iter().map(|b| config.join(b)));
+    roots.iter().flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten().map(|e| e.path().join("Local Storage/leveldb")))
+        .filter(|db| db.join("CURRENT").is_file()).collect()
+}
+
+fn temp_dir() -> PathBuf { std::env::temp_dir().join(format!("donmai-md-{}", std::process::id())) }
+
+/// The value of `key` for the site, from a Chromium profile's LevelDB.
+fn read_chromium(db: &Path, domain: &str, key: &str) -> Option<String> {
+    // A copy, as the browser locks the database and opening one writes to it. Removed at once.
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let found = (|| {
+        for file in std::fs::read_dir(db).ok()?.flatten() {
+            let (path, name) = (file.path(), file.file_name());
+            let name = name.to_string_lossy();
+            let data = name == "CURRENT" || name.starts_with("MANIFEST-") || [".ldb", ".log", ".sst"].iter().any(|e| name.ends_with(e));
+            if data { std::fs::copy(&path, dir.join(name.as_ref())).ok()?; }
+        }
+        let options = rusty_leveldb::Options { create_if_missing: false, ..Default::default() };
+        let mut store = rusty_leveldb::DB::open(&dir, options).ok()?;
+        // Chromium's key is "_<origin>", a zero, then the script's key after a byte naming its encoding.
+        let value = store.get(format!("_https://{domain}\0\x01{key}").as_bytes())?;
+        match value.split_first()? {
+            (0, text) => Some(String::from_utf16_lossy(&text.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>())),
+            // Latin-1.
+            (1, text) => Some(text.iter().map(|&b| char::from(b)).collect()),
+            _ => None,
+        }
+    })();
+    let _ = std::fs::remove_dir_all(dir);
+    found
+}
+
 fn read(db: &Path, key: &str) -> Option<String> {
     // A copy, as the browser may hold the file. It holds the login, so it is removed at once.
-    let dir = std::env::temp_dir().join(format!("donmai-md-{}", std::process::id()));
+    let dir = temp_dir();
     std::fs::create_dir_all(&dir).ok()?;
     let copy = dir.join("data.sqlite");
     let found = (|| {
@@ -74,26 +139,30 @@ fn read(db: &Path, key: &str) -> Option<String> {
     found
 }
 
-fn changed(db: &Path) -> Option<std::time::SystemTime> {
+fn changed(db: &Path) -> Option<SystemTime> {
     let time = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // Chromium's database is a folder: its newest file counts.
+    if db.is_dir() { return std::fs::read_dir(db).ok()?.flatten().filter_map(|f| time(f.path())).max(); }
     time(db.to_path_buf()).max(time(db.with_file_name("data.sqlite-wal")))
 }
 
 /// Looks for a token that passes the site's check. Asks the site, so not for the UI thread.
-pub fn sign_in() -> Result<(), String> {
+pub fn sign_in(browser: usize) -> Result<(), String> {
     // Digests of tokens the site has turned down, so that an expired one is not asked about again.
     static REJECTED: Mutex<Vec<[u8; 16]>> = Mutex::new(Vec::new());
     let domain = domains::get(Site::Mangadex);
     if domain.is_empty() { return Err(domains::NOT_FOUND.into()); }
     let key = format!("oidc.user:https://auth.{domain}/realms/mangadex:mangadex-frontend-stable");
-    let mut files: Vec<PathBuf> = profiles().into_iter().map(|p| p.join(format!("storage/default/https+++{domain}/ls/data.sqlite"))).filter(|db| db.is_file()).collect();
+    let mut files: Vec<PathBuf> = vec![];
+    if browser != CHROMIUM { files.extend(firefox_profiles().into_iter().map(|p| p.join(format!("storage/default/https+++{domain}/ls/data.sqlite"))).filter(|db| db.is_file())); }
+    if browser != FIREFOX { files.extend(chromium_stores()); }
     files.sort_by_key(|db| std::cmp::Reverse(changed(db)));
     let (mut found, mut failed) = (false, None);
     for db in files {
-        // A copy taken while Firefox is writing may not open, so a few are tried.
+        // A copy taken while the browser is writing may not open, so a few are tried.
         let token = (0..3).find_map(|n| {
             if n > 0 { std::thread::sleep(std::time::Duration::from_millis(300)); }
-            let value = read(&db, &key)?;
+            let value = if db.is_dir() { read_chromium(&db, &domain, &key) } else { read(&db, &key) }?;
             serde_json::from_str::<serde_json::Value>(&value).ok()?["access_token"].as_str().map(String::from)
         });
         let Some(token) = token else { continue };
@@ -109,7 +178,8 @@ pub fn sign_in() -> Result<(), String> {
         }
     }
     if let Some(e) = failed { return Err(format!("Could not check the sign-in: {e}")); }
-    Err(if found { "The sign-in has expired. Open or reload MangaDex in Firefox." } else { "No MangaDex sign-in was found in Firefox." }.into())
+    let name = match browser { FIREFOX => "Firefox", CHROMIUM => "Chrome, Edge or Brave", _ => "your browser" };
+    Err(if found { format!("The sign-in has expired. Open or reload MangaDex in {name}.") } else { format!("No MangaDex sign-in was found in {name}.") })
 }
 
 #[cfg(test)]

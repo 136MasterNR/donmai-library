@@ -203,10 +203,10 @@ Decided: read the signed-in session from the browser's localStorage. MangaDex ke
 - Copy the files before reading, as for Pixiv's Firefox cookies. Browser choice: Auto, Firefox, Chrome.
 - **Read only.** Never use or rotate the refresh token, never write to the browser, never save or log the token.
 - Send it to `api.{domain}` only, never to `auth.`, `uploads.` or page servers.
-- The tab shows **Sign in on MangaDex** until a token passes `GET /auth/check`. One success is enough for the app run.
+- The tab shows **Sign in on MangaDex** until a token passes `GET /auth/check`. The date and domain of that success are saved (never the token), and the gate is skipped for 30 days, so signing out in the browser is not noticed until then.
 - The token lasts 15 minutes. If it has expired, ask the user to open or reload MangaDex in the browser, then **Retry**.
 - Reading and saving work without a token on MangaDex's side; the gate is this app's rule.
-- Build Firefox first, then Chromium. Check both on real profiles before relying on them.
+- Firefox and Chromium (Chrome, Edge, Brave; LevelDB read with `rusty-leveldb` from a copy) are both read. Chromium still needs a check on real profiles.
 
 ## Request budget
 
@@ -288,7 +288,7 @@ Written from source reading; never compiled or run. The add-on is not done until
 
 | Not built yet | Note |
 | --- | --- |
-| Chrome, Edge and Brave login | Firefox only, so there is no browser choice |
+| Chrome, Edge and Brave login | Added later, with a browser choice in Settings; not yet tried on a real profile |
 | Find similar | Tile menu and sidebar |
 | Loading the next chapter ahead | |
 | `S` in the library viewer | The card buttons save there |
