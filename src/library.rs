@@ -230,7 +230,8 @@ fn thumb(lib: &Path, i: &Item) {
 
 /// A JPEG copy of a picture that fits within `width` by `height`; never enlarged.
 fn picture_thumb(src: &Path, dst: &Path, width: u32, height: u32) {
-    if let Ok(img) = image::open(src) {
+    // By its contents, as the viewer does: a file's extension can name the wrong format.
+    if let Ok(img) = image::ImageReader::open(src).and_then(|r| r.with_guessed_format()).map_err(image::ImageError::from).and_then(|r| r.decode()) {
         let img = if img.width() > width || img.height() > height { img.resize(width, height, image::imageops::FilterType::Lanczos3) } else { img };
         if let Ok(f) = fs::File::create(dst) {
             let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 92).encode_image(&img.to_rgb8());
